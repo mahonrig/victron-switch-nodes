@@ -117,6 +117,48 @@ test('picking a colour on the GX while a preset runs switches to Solid', async (
   expect(device.get('output_2', 'Dimming')).toBe(0)
 })
 
+test('preset stays selected through off/on and brightness changes', async () => {
+  await setup()
+  gx().gxSetValue('SwitchableOutput/output_2/Dimming', 'i', 1) // Aurora
+  await waitFor(() => wled.state.ps === 1)
+  await waitFor(() => device.get('output_1', 'State') === 1)
+
+  gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 0)
+  await waitFor(() => wled.state.on === false && wled.state.ps === -1) // WLED forgets the preset
+  await new Promise(resolve => setTimeout(resolve, 250)) // let the bridge settle
+  expect(device.get('output_2', 'Dimming')).toBe(1)
+
+  gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+  await waitFor(() => wled.state.on === true)
+  await new Promise(resolve => setTimeout(resolve, 250))
+  expect(device.get('output_2', 'Dimming')).toBe(1)
+
+  wled.externalChange({ bri: 30 }) // brightness from the WLED app
+  await waitFor(() => device.get('output_1', 'LightControls')[2] === 12)
+  expect(device.get('output_2', 'Dimming')).toBe(1)
+  expect(outputs[outputs.length - 1].payload).toMatchObject({ preset: 'Aurora', presetId: 1 })
+})
+
+test('changing the effect in the WLED app after a preset shows Solid', async () => {
+  await setup()
+  wled.externalChange({ ps: 1 })
+  await waitFor(() => device.get('output_2', 'Dimming') === 1)
+  wled.externalChange({ seg: { fx: 12 } })
+  await waitFor(() => device.get('output_2', 'Dimming') === 0)
+  expect(outputs[outputs.length - 1].payload).toMatchObject({ preset: null, effect: 12 })
+})
+
+test('choosing Solid on the GX after a solid-colour preset shows Solid', async () => {
+  await setup()
+  gx().gxSetValue('SwitchableOutput/output_2/Dimming', 'i', 2) // Porch, fx 0
+  await waitFor(() => wled.state.ps === 3)
+  await waitFor(() => device.get('output_2', 'Dimming') === 2)
+  gx().gxSetValue('SwitchableOutput/output_2/Dimming', 'i', 0)
+  await waitFor(() => wled.state.ps === -1)
+  await new Promise(resolve => setTimeout(resolve, 250))
+  expect(device.get('output_2', 'Dimming')).toBe(0)
+})
+
 test('rapid slider changes are coalesced', async () => {
   await setup()
   const before = wled.received.length

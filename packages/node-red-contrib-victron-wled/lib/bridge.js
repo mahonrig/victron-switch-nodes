@@ -48,6 +48,8 @@ class WledVenusBridge extends EventEmitter {
     this._unknownPs = null
     this._unknownPsAt = 0
     this._presetFetch = null
+    // last applied preset and the effect it produced: { id, signature } (see _trackPreset)
+    this.activePreset = null
 
     this._handlers = {
       state: (state, info) => this._onWledState(state, info),
@@ -95,8 +97,35 @@ class WledVenusBridge extends EventEmitter {
     this.emit('online', false)
   }
 
+  /**
+   * WLED sets ps to -1 on any later change, even on/off or brightness, while the preset's
+   * effect keeps running. So remember the effect a preset produced, and keep reporting that
+   * preset for as long as the effect is unchanged. Called for every WLED push.
+   */
+  _trackPreset (state) {
+    const ps = Number(state?.ps)
+    const signature = m.effectSignature(state)
+    if (ps > 0) {
+      this.activePreset = { id: ps, signature }
+    } else if (this.activePreset && this.activePreset.signature !== signature) {
+      this.activePreset = null
+    }
+  }
+
+  /** The WLED state with ps replaced by the preset that is actually still running. */
+  _stateWithActivePreset (state) {
+    const ps = this.activePreset ? this.activePreset.id : -1
+    return Number(state.ps) === ps ? state : { ...state, ps }
+  }
+
+  /** The user asked for a solid colour: whatever WLED reports next, no preset is running. */
+  _forgetPreset () {
+    this.activePreset = null
+  }
+
   _onWledState (state, info) {
     this.wledState = state
+    this._trackPreset(state)
     if (info && this.lightType === 'auto') {
       const rgbw = m.hasWhiteChannel(info)
       if (rgbw !== this.rgbw) {
@@ -119,8 +148,8 @@ class WledVenusBridge extends EventEmitter {
   _applyToVenus () {
     clearTimeout(this._settleTimer)
     this._settleTimer = null
-    const state = this.wledState
-    if (!state) return
+    if (!this.wledState) return
+    const state = this._stateWithActivePreset(this.wledState)
     const v = m.wledToVenus(state, { presets: this.presets, rgbw: this.rgbw, previous: this.venusLight })
     const lightControls = m.nearlyEqualLightControls(v.LightControls, this.venusLight) ? this.venusLight : v.LightControls
     this.venusLight = lightControls.slice()
@@ -131,12 +160,11 @@ class WledVenusBridge extends EventEmitter {
       if (this.presetsEnabled) this.device.set(PRESET, { Dimming: v.presetIndex })
     })
     if (v.unknownPreset) this._refreshForUnknownPreset(Number(state.ps))
-    this._emitOutput()
+    this._emitOutput(state)
   }
 
-  _emitOutput () {
-    if (!this.wledState) return
-    const payload = m.normalisedState(this.wledState, { presets: this.presets, rgbw: this.rgbw })
+  _emitOutput (state) {
+    const payload = m.normalisedState(state, { presets: this.presets, rgbw: this.rgbw })
     const json = JSON.stringify(payload)
     if (json === this.lastOutput) return
     this.lastOutput = json
@@ -176,7 +204,7 @@ class WledVenusBridge extends EventEmitter {
 
   _effectActive () {
     const seg = m.mainSegment(this.wledState || {})
-    return (seg.fx && seg.fx !== 0) || Number(this.wledState?.ps) > 0
+    return (seg.fx && seg.fx !== 0) || this.activePreset !== null
   }
 
   _onUserChange (key, changes) {
@@ -184,13 +212,15 @@ class WledVenusBridge extends EventEmitter {
       const previous = this.venusLight
       const cmd = m.venusLightToWled(changes, { previous, rgbw: this.rgbw, effectActive: this._effectActive() })
       if (Array.isArray(changes.LightControls)) this.venusLight = changes.LightControls.slice()
-      if (cmd.seg && cmd.seg.fx === 0 && this.presetsEnabled) {
-        this._safe(() => this.device.set(PRESET, { Dimming: 0 }))
+      if (cmd.seg && cmd.seg.fx === 0) {
+        this._forgetPreset()
+        if (this.presetsEnabled) this._safe(() => this.device.set(PRESET, { Dimming: 0 }))
       }
       if ('State' in changes) this._safe(() => this.device.setOnline(LIGHT, this.online))
       this._send(cmd, 'venus')
     } else if (key === PRESET && changes.Dimming !== undefined) {
       const cmd = m.venusPresetToWled(changes.Dimming, this.presets)
+      if (Number(changes.Dimming) === 0) this._forgetPreset()
       if (cmd) this._send(cmd, 'venus')
     }
   }
@@ -199,6 +229,7 @@ class WledVenusBridge extends EventEmitter {
   handleInput (payload) {
     const { cmd, error } = m.inputToWled(payload, { presets: this.presets, rgbw: this.rgbw })
     if (error) throw new Error(error)
+    if (cmd.seg && cmd.seg.fx === 0 && cmd.ps === undefined) this._forgetPreset()
     this._send(cmd, 'input')
   }
 

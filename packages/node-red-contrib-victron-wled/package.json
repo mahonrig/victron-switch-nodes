@@ -1,6 +1,6 @@
 {
   "name": "node-red-contrib-victron-wled",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Expose a WLED controller as a Victron Venus OS switch (RGB light + preset dropdown) with two-way sync",
   "license": "MIT",
   "keywords": [

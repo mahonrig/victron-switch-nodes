@@ -75,6 +75,15 @@ test('inputToWled', () => {
   expect(m.inputToWled('maybe').error).toBeDefined()
 })
 
+test('effectSignature ignores on/off and brightness, not the effect', () => {
+  const base = { on: true, bri: 100, ps: 1, seg: [{ id: 0, on: true, bri: 255, fx: 38, pal: 50, sx: 128, ix: 128, col: [[1, 2, 3]] }] }
+  const sig = m.effectSignature(base)
+  expect(m.effectSignature({ ...base, on: false, bri: 5, ps: -1 })).toBe(sig)
+  expect(m.effectSignature({ ...base, seg: [{ ...base.seg[0], fx: 0 }] })).not.toBe(sig)
+  expect(m.effectSignature({ ...base, seg: [{ ...base.seg[0], sx: 10 }] })).not.toBe(sig)
+  expect(m.effectSignature({ ...base, seg: [{ ...base.seg[0], col: [[9, 9, 9]] }] })).not.toBe(sig)
+})
+
 test('normalisedState', () => {
   const state = { on: true, bri: 128, ps: 1, seg: [{ id: 0, fx: 9, pal: 2, col: [[255, 128, 0, 51]] }] }
   expect(m.normalisedState(state, { presets, rgbw: true })).toEqual({

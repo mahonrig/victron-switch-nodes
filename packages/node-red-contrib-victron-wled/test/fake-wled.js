@@ -5,7 +5,14 @@
 const http = require('http')
 const { WebSocketServer } = require('ws')
 
-function createFakeWled ({ rgbw = false, presets = { 0: {}, 1: { n: 'Aurora', bri: 80 }, 3: { n: 'Porch', bri: 200 } } } = {}) {
+function createFakeWled ({
+  rgbw = false,
+  presets = {
+    0: {},
+    1: { n: 'Aurora', bri: 80, fx: 38, pal: 50 },
+    3: { n: 'Porch', bri: 200, fx: 0, col: [255, 160, 60] } // a "solid colour" preset
+  }
+} = {}) {
   const fake = {
     received: [],
     presets,
@@ -22,11 +29,17 @@ function createFakeWled ({ rgbw = false, presets = { 0: {}, 1: { n: 'Aurora', br
   /** Apply a command the way WLED would (subset). */
   fake.apply = (cmd) => {
     const s = fake.state
-    if (cmd.ps !== undefined && cmd.ps > 0 && fake.presets[cmd.ps]) {
+    const preset = cmd.ps > 0 ? fake.presets[cmd.ps] : null
+    // Like real WLED: any state change that isn't a preset load clears the current preset,
+    // including on/off and brightness. The effect itself keeps running.
+    if (!preset && ['on', 'bri', 'seg'].some(k => cmd[k] !== undefined)) s.ps = -1
+    if (preset) {
       s.ps = cmd.ps
       s.on = true
-      if (fake.presets[cmd.ps].bri) s.bri = fake.presets[cmd.ps].bri
-      s.seg[0].fx = 9
+      if (preset.bri) s.bri = preset.bri
+      s.seg[0].fx = preset.fx ?? 9
+      s.seg[0].pal = preset.pal ?? 0
+      if (preset.col) s.seg[0].col[0] = preset.col
     }
     if (cmd.on === 't') s.on = !s.on
     else if (cmd.on !== undefined) s.on = !!cmd.on
@@ -35,7 +48,7 @@ function createFakeWled ({ rgbw = false, presets = { 0: {}, 1: { n: 'Aurora', br
       const seg = Array.isArray(cmd.seg) ? cmd.seg[0] : cmd.seg
       if (seg.col) s.seg[0].col[0] = seg.col[0]
       if (seg.fx !== undefined) s.seg[0].fx = seg.fx
-      if (cmd.ps === undefined) s.ps = -1
+      if (seg.sx !== undefined) s.seg[0].sx = seg.sx
     }
   }
 

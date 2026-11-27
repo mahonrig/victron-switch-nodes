@@ -28,6 +28,18 @@ function mainSegment (state) {
   return segs.find(s => s && s.id === state.mainseg) || segs.find(s => s && s.sel) || segs[0] || {}
 }
 
+const EFFECT_KEYS = ['fx', 'pal', 'sx', 'ix', 'c1', 'c2', 'c3', 'o1', 'o2', 'o3', 'col']
+
+/**
+ * Fingerprint of what the strip is showing, ignoring on/off and brightness.
+ * WLED resets `ps` to -1 on any change (including on/off and brightness), so this is used
+ * to tell whether the last applied preset is still what's running.
+ */
+function effectSignature (state) {
+  const segs = Array.isArray(state?.seg) ? state.seg : (state?.seg ? [state.seg] : [])
+  return JSON.stringify(segs.map(seg => EFFECT_KEYS.map(k => seg?.[k] ?? null)))
+}
+
 /** True if the WLED device has a white channel (RGBW strips). */
 function hasWhiteChannel (info) {
   const leds = info?.leds
@@ -225,6 +237,7 @@ module.exports = {
   toWledBri,
   toVenusBri,
   mainSegment,
+  effectSignature,
   hasWhiteChannel,
   parsePresets,
   presetLabels,
