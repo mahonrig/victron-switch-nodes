@@ -157,22 +157,27 @@ class SwitchDevice extends EventEmitter {
     if (instance === null) throw new Error('Could not obtain a device instance from localsettings')
     this.iface.DeviceInstance = instance
 
+    // Export every path BEFORE requesting the service name. Other clients (the GX GUI,
+    // node-red-contrib-victron's listener) read the whole tree the moment the name appears;
+    // if paths are missing then, the GUI ends up with a partial device and hides outputs.
     bus.exportInterface(this.iface, this.objectPath, this.ifaceDesc)
+    const api = victron.addVictronInterfaces(bus, this.ifaceDesc, this.iface, true,
+      (event, data) => { if (this.api === api) this._onDbusEvent(event, data) })
 
     await new Promise((resolve, reject) => {
       bus.requestName(this.serviceName, 0x4, (err, retCode) => {
         if (err) return reject(new Error(`Could not request ${this.serviceName}: ${err}`))
-        if (retCode === 1 || retCode === 3) {
-          if (retCode === 3) this.emit('warning', `Service name ${this.serviceName} already exists on the bus`)
-          return resolve()
-        }
-        reject(new Error(`requestName ${this.serviceName} returned ${retCode}`))
+        // With DBUS_NAME_FLAG_DO_NOT_QUEUE: 1 = primary owner, 4 = already owner (both fine),
+        // 3 = exists, owned by another connection (e.g. a previous deploy still closing): retry.
+        if (retCode === 1 || retCode === 4) return resolve()
+        reject(new Error(retCode === 3
+          ? `Service name ${this.serviceName} is still owned by another connection, retrying`
+          : `requestName ${this.serviceName} returned ${retCode}`))
       })
     })
     if (this.bus !== bus || this.closing) return
 
-    this.api = victron.addVictronInterfaces(bus, this.ifaceDesc, this.iface, true,
-      (event, data) => this._onDbusEvent(event, data))
+    this.api = api
     this.registered = true
     debug(`registered ${this.serviceName} as instance ${instance}`)
     this.emit('registered', { deviceInstance: instance, serviceName: this.serviceName })

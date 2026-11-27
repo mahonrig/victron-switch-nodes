@@ -44,6 +44,50 @@ test('registers a switch service with both outputs', async () => {
   expect(bus.names).not.toContain(serviceName)
 })
 
+test('all paths are exported before the service name appears on the bus', async () => {
+  // Otherwise a client that inspects the service as soon as it appears (the GX GUI, or
+  // node-red-contrib-victron's listener) gets UnknownObject and a partial item tree.
+  const dev = make()
+  await dev.ready
+  const seen = dbus.buses[0].exportedAtRequestName
+  expect(seen).toEqual(expect.arrayContaining([
+    '/',
+    '/DeviceInstance',
+    '/SwitchableOutput/output_1/State',
+    '/SwitchableOutput/output_1/Settings/Type',
+    '/SwitchableOutput/output_2/Settings/Labels'
+  ]))
+  await dev.close()
+})
+
+test('retries when the service name is still owned by a previous connection', async () => {
+  jest.useFakeTimers()
+  try {
+    let first = true
+    dbus = fakeDbus(() => {
+      const b = new FakeBus()
+      if (first) { b.nameTakenCount = 1; first = false }
+      return b
+    })
+    const dev = new SwitchDevice(RED, { id: 'node.1', outputs: outputs() }, {
+      dbus, env: {}, persistDir: dir, cleanupDelayMs: -1
+    })
+    const errors = []
+    dev.on('error', e => errors.push(e.message))
+    await jest.advanceTimersByTimeAsync(0)
+    expect(dev.registered).toBe(false)
+    expect(errors[0]).toMatch(/still owned/)
+    await jest.advanceTimersByTimeAsync(11000)
+    expect(dev.registered).toBe(true)
+    expect(dbus.buses.length).toBe(2)
+    expect(dbus.buses[1].names).toContain(dev.serviceName)
+    jest.useRealTimers()
+    await dev.close()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
 test('GX writes raise userChange, local set() does not', async () => {
   const dev = make()
   await dev.ready

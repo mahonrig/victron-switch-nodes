@@ -28,6 +28,12 @@ class FakeBus {
   }
 
   requestName (name, flags, cb) {
+    // what another client (e.g. the GX GUI) could see the moment the name appears
+    this.exportedAtRequestName = Object.keys(this.exported)
+    if (this.nameTakenCount > 0) { // simulate the previous owner still holding the name
+      this.nameTakenCount--
+      return cb(null, 3)
+    }
     this.names.push(name)
     cb(null, 1)
   }
