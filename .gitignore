@@ -1,0 +1,7 @@
+node_modules/
+*.tgz
+coverage/
+.DS_Store
+# Flow exports can contain device keys (e.g. Tuya localKey) - keep them out of git
+*flow*.json
+!packages/*/examples/*.json

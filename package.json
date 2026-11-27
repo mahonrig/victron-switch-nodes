@@ -1,0 +1,28 @@
+{
+  "name": "victron-switch-nodes",
+  "private": true,
+  "description": "Node-RED nodes that expose smart devices as Victron Venus OS switches",
+  "workspaces": [
+    "packages/victron-virtual-switch-core",
+    "packages/node-red-contrib-victron-wled"
+  ],
+  "scripts": {
+    "test": "jest",
+    "lint": "standard packages/"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "standard": "^17.1.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/packages/*/test/**/*.test.js"
+    ]
+  },
+  "standard": {
+    "env": [
+      "jest"
+    ]
+  }
+}

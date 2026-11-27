@@ -1,0 +1,182 @@
+<script type="text/javascript">
+  RED.nodes.registerType('victron-wled', {
+    category: 'Victron Energy',
+    color: '#f7ab3e',
+    defaults: {
+      name: { value: '' },
+      address: { value: '', required: true, validate: RED.validators.regex(/^(https?:\/\/)?[A-Za-z0-9.-]+(:\d{1,5})?\/?$/) },
+      group: { value: 'Lighting' },
+      lightName: { value: '' },
+      lightType: { value: 'auto' },
+      presets: { value: true },
+      presetName: { value: '' },
+      showUi: { value: 1 }
+    },
+    inputs: 1,
+    outputs: 1,
+    icon: 'font-awesome/fa-lightbulb-o',
+    paletteLabel: 'WLED switch',
+    outputLabels: ['WLED state'],
+    label: function () {
+      return this.name || (this.address ? 'WLED ' + this.address : 'WLED switch')
+    },
+    oneditprepare: function () {
+      const node = this
+      const $address = $('#node-input-address')
+      const $result = $('#victron-wled-probe-result')
+
+      function probe () {
+        const address = $address.val().trim()
+        if (!address) return
+        $result.text('Checking…')
+        $.getJSON('victron-wled/info', { address })
+          .done(function (info) {
+            $result.text(`${info.name} · WLED ${info.version} · ${info.leds} LEDs · ${info.rgbw ? 'RGBW' : 'RGB'}`)
+            if (!$('#node-input-name').val()) $('#node-input-name').val(info.name)
+          })
+          .fail(function (xhr) {
+            $result.text((xhr.responseJSON && xhr.responseJSON.error) || 'Not reachable')
+          })
+      }
+
+      $('#victron-wled-probe').on('click', probe)
+
+      $('#victron-wled-discover').on('click', function () {
+        const $list = $('#victron-wled-discovered').empty().append($('<option>').text('Searching…'))
+        $list.show()
+        $.getJSON('victron-wled/discover')
+          .done(function (devices) {
+            $list.empty()
+            if (!devices.length) return $list.append($('<option>').text('No WLED devices found'))
+            $list.append($('<option>').text('Select a device…').val(''))
+            devices.forEach(function (d) {
+              $list.append($('<option>').val(d.address).text(`${d.name} (${d.address})`))
+            })
+          })
+          .fail(function () {
+            $list.empty().append($('<option>').text('Discovery failed'))
+          })
+      })
+
+      $('#victron-wled-discovered').on('change', function () {
+        const v = $(this).val()
+        if (v) { $address.val(v); probe() }
+      })
+
+      $('#node-input-presets').on('change', function () {
+        $('.victron-wled-preset-row').toggle($(this).is(':checked'))
+      }).trigger('change')
+
+      if (node.address) probe()
+    }
+  })
+</script>
+
+<script type="text/html" data-template-name="victron-wled">
+  <div class="form-row">
+    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-input-name" placeholder="Device name shown on the GX">
+  </div>
+  <div class="form-row">
+    <label for="node-input-address"><i class="fa fa-globe"></i> WLED address</label>
+    <input type="text" id="node-input-address" placeholder="192.168.1.50" style="width: 40%">
+    <button type="button" id="victron-wled-probe" class="red-ui-button" title="Check connection"><i class="fa fa-plug"></i></button>
+    <button type="button" id="victron-wled-discover" class="red-ui-button" title="Find WLED devices on the network"><i class="fa fa-search"></i></button>
+  </div>
+  <div class="form-row">
+    <label></label>
+    <select id="victron-wled-discovered" style="width: 70%; display: none"></select>
+  </div>
+  <div class="form-row">
+    <label></label>
+    <span id="victron-wled-probe-result" style="font-size: 0.9em; opacity: 0.8"></span>
+  </div>
+  <div class="form-row">
+    <label for="node-input-group"><i class="fa fa-object-group"></i> Group</label>
+    <input type="text" id="node-input-group" placeholder="Lighting">
+  </div>
+  <div class="form-row">
+    <label for="node-input-showUi"><i class="fa fa-eye"></i> Show in</label>
+    <select id="node-input-showUi">
+      <option value="1">All UIs</option>
+      <option value="2">Local UI only</option>
+      <option value="4">Remote UIs only (VRM)</option>
+      <option value="0">Hidden</option>
+    </select>
+  </div>
+
+  <h4>Light (output 1)</h4>
+  <div class="form-row">
+    <label for="node-input-lightName"><i class="fa fa-lightbulb-o"></i> Label</label>
+    <input type="text" id="node-input-lightName" placeholder="Defaults to the name">
+  </div>
+  <div class="form-row">
+    <label for="node-input-lightType"><i class="fa fa-paint-brush"></i> Strip type</label>
+    <select id="node-input-lightType">
+      <option value="auto">Detect from WLED</option>
+      <option value="rgb">RGB (colour wheel)</option>
+      <option value="rgbw">RGBW (colour + white dimmer)</option>
+    </select>
+  </div>
+
+  <h4>Presets (output 2)</h4>
+  <div class="form-row">
+    <label for="node-input-presets"><i class="fa fa-list"></i> Presets</label>
+    <label for="node-input-presets" style="width: 70%">
+      <input type="checkbox" id="node-input-presets" style="display: inline-block; width: auto; vertical-align: top;">
+      Add a dropdown with the presets saved on the WLED
+    </label>
+  </div>
+  <div class="form-row victron-wled-preset-row">
+    <label for="node-input-presetName"><i class="fa fa-tag"></i> Label</label>
+    <input type="text" id="node-input-presetName" placeholder="Defaults to '&lt;name&gt; preset'">
+  </div>
+</script>
+
+<script type="text/html" data-help-name="victron-wled">
+  <p>Makes a WLED controller appear as a switch on a Victron GX device (Venus OS), and keeps
+  the GX and WLED in sync both ways. No other nodes are needed.</p>
+
+  <h3>On the GX</h3>
+  <p>One switch device appears per node, with:</p>
+  <ul>
+    <li><b>Output 1</b>: an RGB light (on/off, colour, brightness), or RGB + white for RGBW strips.</li>
+    <li><b>Output 2</b> (optional): a dropdown with <i>Solid</i> plus the presets saved on the WLED.
+      New presets show up automatically.</li>
+  </ul>
+  <p>Changes made in the WLED app, with WLED buttons or schedules, or by other integrations are shown on the GX
+  straight away. If the WLED can't be reached, the light shows an output fault.</p>
+
+  <h3>Inputs</h3>
+  <p>The input is optional. Use it to control the light from flows.</p>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">boolean | number | string | object</span></dt>
+    <dd>
+      <code>true</code>/<code>false</code>, <code>1</code>/<code>0</code>, <code>"on"</code>/<code>"off"</code>/<code>"toggle"</code>, or an object with any of:
+      <ul>
+        <li><code>on</code>: boolean or <code>"toggle"</code></li>
+        <li><code>brightness</code>: 0-100 (0 switches off)</li>
+        <li><code>color</code>: <code>"#rrggbb"</code> or <code>[r, g, b]</code></li>
+        <li><code>white</code>: 0-100 (RGBW only, together with <code>color</code>)</li>
+        <li><code>preset</code>: preset name or id, or <code>"Solid"</code></li>
+        <li><code>wled</code>: a raw <a href="https://kno.wled.ge/interfaces/json-api/">WLED JSON state</a> object, sent as-is</li>
+      </ul>
+    </dd>
+  </dl>
+
+  <h3>Outputs</h3>
+  <p>Sends the current state every time it changes, whatever caused the change.</p>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">object</span></dt>
+    <dd><code>{ on, brightness, color, white?, preset, presetId, effect, palette }</code></dd>
+    <dt>source <span class="property-type">string</span></dt>
+    <dd><code>"wled"</code>, <code>"venus"</code> (changed on the GX/VRM) or <code>"input"</code></dd>
+  </dl>
+
+  <h3>Notes</h3>
+  <ul>
+    <li>Uses the same D-Bus connection settings as node-red-contrib-victron: the local system bus on a GX,
+      or <code>NODE_RED_DBUS_ADDRESS=host:port</code> for a remote GX with D-Bus over TCP enabled.</li>
+    <li>The last state is saved under <code>&lt;userDir&gt;/.victron-switch-core</code>.</li>
+  </ul>
+</script>

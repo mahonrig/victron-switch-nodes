@@ -1,0 +1,51 @@
+[
+  {
+    "id": "a1c0de0000000001",
+    "type": "victron-wled",
+    "name": "Exterior",
+    "address": "192.168.1.50",
+    "group": "Lighting",
+    "lightName": "Exterior LED",
+    "lightType": "auto",
+    "presets": true,
+    "presetName": "Exterior Effect",
+    "showUi": 1,
+    "x": 420,
+    "y": 120,
+    "wires": [["a1c0de0000000004"]]
+  },
+  {
+    "id": "a1c0de0000000002",
+    "type": "inject",
+    "name": "Toggle",
+    "props": [{ "p": "payload" }],
+    "payload": "toggle",
+    "payloadType": "str",
+    "x": 170,
+    "y": 80,
+    "wires": [["a1c0de0000000001"]]
+  },
+  {
+    "id": "a1c0de0000000003",
+    "type": "inject",
+    "name": "Warm white 60%",
+    "props": [{ "p": "payload" }],
+    "payload": "{\"on\":true,\"brightness\":60,\"color\":\"#ffb060\"}",
+    "payloadType": "json",
+    "x": 180,
+    "y": 160,
+    "wires": [["a1c0de0000000001"]]
+  },
+  {
+    "id": "a1c0de0000000004",
+    "type": "debug",
+    "name": "WLED state",
+    "active": true,
+    "tosidebar": true,
+    "complete": "true",
+    "targetType": "full",
+    "x": 640,
+    "y": 120,
+    "wires": []
+  }
+]

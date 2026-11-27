@@ -1,0 +1,26 @@
+{
+  "name": "victron-virtual-switch-core",
+  "version": "0.1.0",
+  "description": "Library for publishing multi-output virtual switch devices on Victron Venus OS D-Bus, for use by device-specific Node-RED nodes",
+  "main": "src/index.js",
+  "license": "MIT",
+  "keywords": [
+    "victron",
+    "venus-os",
+    "dbus",
+    "switch"
+  ],
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dbus-native-victron": "^0.4.13",
+    "dbus-victron-virtual": "^0.1.38",
+    "debug": "^4.4.0"
+  }
+}
