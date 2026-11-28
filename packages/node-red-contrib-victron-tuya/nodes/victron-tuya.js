@@ -12,6 +12,7 @@ const { getProfile, detectProfile, listProfiles, allSignatureDps } = require('..
 const { discover } = require('../lib/discover')
 const cloud = require('../lib/cloud-login')
 const { LoginFlow } = require('../lib/login-flow')
+const { Account } = require('../lib/account')
 
 const PASSWORD_PLACEHOLDER = '__PWRD__'
 
@@ -24,10 +25,45 @@ module.exports = function (RED) {
   // running nodes by Tuya device id, so the editor's "Test" can reuse their connection
   const running = new Map()
 
+  /**
+   * Config node: a Smart Life account snapshot (device list + local keys from one QR login),
+   * shared by every light node. No cloud tokens are stored.
+   */
+  function VictronTuyaAccountNode (config) {
+    RED.nodes.createNode(this, config)
+    this.name = config.name
+    try {
+      this.account = new Account(config.devices, this.credentials && this.credentials.keys)
+    } catch (err) {
+      this.account = null
+      this.accountError = err.message
+      this.warn(err.message)
+    }
+  }
+  VictronTuyaAccountNode.prototype.getKey = function (deviceId) {
+    return this.account ? this.account.getKey(deviceId) : null
+  }
+
+  RED.nodes.registerType('victron-tuya-account', VictronTuyaAccountNode, {
+    credentials: { keys: { type: 'password' } }
+  })
+
+  /** Local key for a light node's config: from its Smart Life account, or its own credential. */
+  function resolveKey (config, credentials) {
+    if (config.account) {
+      const acct = RED.nodes.getNode(config.account)
+      if (!acct) return { error: 'The Smart Life account node is missing' }
+      if (acct.accountError) return { error: acct.accountError }
+      const key = acct.getKey(config.deviceId)
+      return key ? { key } : { error: 'Device not in the account; refresh the account from Smart Life' }
+    }
+    const key = credentials && credentials.localKey
+    return key ? { key } : { error: 'Set device ID, local key and IP' }
+  }
+
   function VictronTuyaNode (config) {
     RED.nodes.createNode(this, config)
     const node = this
-    const key = node.credentials && node.credentials.localKey
     const profile = getProfile(config.profile)
 
     const fail = (text) => {
@@ -35,7 +71,9 @@ module.exports = function (RED) {
       node.on('input', (msg, send, done) => done(new Error(text)))
     }
     if (!profile) return fail('Choose a device profile')
-    if (!config.deviceId || !key || !config.ip) return fail('Set device ID, local key and IP')
+    if (!config.deviceId || !config.ip) return fail('Set the device and its IP address')
+    const { key, error } = resolveKey(config, node.credentials)
+    if (error) return fail(error)
 
     const name = config.name || 'Tuya light'
     const cfg = {
@@ -193,9 +231,19 @@ module.exports = function (RED) {
   })
 
   RED.httpAdmin.post('/victron-tuya/probe', perm, async (req, res) => {
-    const { nodeId, deviceId, ip, port, version, category, specDpIds } = req.body || {}
+    const { nodeId, deviceId, ip, port, version, category, specDpIds, accountId, accountKeys } = req.body || {}
+    // key: typed in → account keys from the editor (account not deployed yet) → deployed
+    // account → this node's stored credential
     let key = (req.body || {}).localKey
-    if ((!key || key === PASSWORD_PLACEHOLDER) && nodeId) key = RED.nodes.getCredentials(nodeId)?.localKey
+    if (!key || key === PASSWORD_PLACEHOLDER) {
+      key = null
+      if (accountKeys && accountKeys !== PASSWORD_PLACEHOLDER) {
+        try { key = new Account([], accountKeys).getKey(deviceId) } catch (e) {}
+      }
+      if (!key && accountId) key = RED.nodes.getNode(accountId)?.getKey?.(deviceId) || null
+      if (!key && nodeId) key = RED.nodes.getCredentials(nodeId)?.localKey || null
+    }
+    if (!key) return fail(res, new Error(accountId ? 'This device is not in the account (or the account is not deployed and was not refreshed in this editor). Refresh the account from Smart Life.' : 'Enter the local key'))
     // the light may accept only one local connection: reuse the deployed node's
     const live = running.get(deviceId)
     if (live && live.client.connected && Object.keys(live.client.dps).length) {

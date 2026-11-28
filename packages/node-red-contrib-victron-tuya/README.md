@@ -5,8 +5,9 @@ device** (Venus OS) and keeps the two in sync both ways. One node per light, not
 
 - **Local control only.** The node talks to the light directly on your network (Tuya protocol
   3.1–3.5 via [tuyapi](https://github.com/codetheweb/tuyapi)). It never uses the Tuya cloud for control.
-- **No Tuya developer account needed.** The editor can fetch the light's ID and local key with a
-  one-time QR-code login in the Smart Life app. Or you can enter them yourself.
+- **No Tuya developer account needed.** One QR-code login in the Smart Life app reads all your lights and their
+  keys into a *Smart Life account* config node. Every light node then just picks its light. Or you can enter the
+  ID and key yourself.
 - Changes made in the app, with the light's remote or a wall switch show up on the GX straight away. The light
   pushes its state, so the node doesn't poll.
 - If the light is unreachable, the GX shows an *output fault*. It reconnects by itself.
@@ -28,15 +29,17 @@ the QR login it also uses the product's data point list from Tuya. Other device 
 ## Setup
 
 1. Add a **Tuya light** node (Victron Energy category).
-2. **ID and local key.** Either:
-   - Enter the *User code* from the app (*Me → Settings → Account and Security → User Code*) and press **QR code**.
-     Scan the QR code with the app and confirm the login there. Then pick the light from the list.
-   - Or enter the device ID and local key yourself, if you already have them.
-3. **IP address.** Press 🔍 to search the network, or enter the IP yourself. Give the light a fixed DHCP
+2. **Account.** The first time, press the pencil next to *Account* to add a **Smart Life account**. Enter the
+   *User code* from the app (*Me → Settings → Account and Security → User Code*), press **QR code**, scan it with
+   the app and confirm. All your devices and their keys are read at once. Click **Add**.
+   Later light nodes reuse the same account: no new scan.
+3. **Light.** Pick the light from the list. This fills in its ID and picks the profile.
+   Without an account, enter the device ID and local key yourself.
+4. **IP address.** Press 🔍 to search the network, or enter the IP yourself. Give the light a fixed DHCP
    lease on your router. The search listens for lights announcing themselves (UDP 6666/6667). It also asks
    protocol 3.5 lights to identify themselves (UDP 7000), because those stay quiet until asked. It only works when
    Node-RED is on the same network segment as the light, for example on the GX, not in a VM or WSL.
-4. Press **Test**, check the profile and output names, then deploy.
+5. Press **Test**, check the profile and output names, then deploy.
 
 ### About the QR login
 
@@ -44,13 +47,14 @@ The QR login uses Tuya's "device sharing" login (the same one Home Assistant's T
 It needs a client ID registered with Tuya. The default is Home Assistant's, the only one known to work, and you
 can change it under *Advanced*. The node:
 
-- logs in once, reads the device list, and logs out again
-- stores nothing except the key of the light you select, which is kept in Node-RED's encrypted
-  credentials and is not included when you export the flow
+- logs in, reads the device list, and logs out again: no cloud tokens are kept
+- stores the device list in the flow, and the keys in Node-RED's encrypted credentials (not included when you
+  export the flow)
+
+You only need to fetch again after adding a new light to the app, or re-pairing one. Re-pairing changes the key;
+after a refresh and a deploy, every light node using the account gets the new key.
 
 If Tuya ever blocks this login, enter the key yourself instead. Control is not affected either way.
-
-The local key changes when the light is removed from the app and paired again. If that happens, fetch it again.
 
 ### One connection only
 
