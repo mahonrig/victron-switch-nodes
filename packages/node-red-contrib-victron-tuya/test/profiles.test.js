@@ -1,0 +1,159 @@
+const dual = require('../lib/profiles/dual-rgb-white-51')
+const std = require('../lib/profiles/standard-light')
+const { detectProfile, getProfile } = require('../lib/profiles')
+
+const cfg = { name: 'Galley table', group: 'Lighting' }
+
+describe('dual-rgb-white-51', () => {
+  test('decodes DP 51 strings seen on the real light', () => {
+    // from the Cerbo's Node-RED log
+    expect(dual.decode51('AAUAAAPoA+gAMgAA')).toEqual({ mode: 5, hue: 0, sat: 1000, rgbBri: 1000, whiteBri: 50, temp: 0 })
+    expect(dual.decode51('AAQAAAPoA+gAMgAA').mode).toBe(4)
+    expect(dual.decode51('AAUAAAAAAAAAAAAA')).toEqual({ mode: 5, hue: 0, sat: 0, rgbBri: 0, whiteBri: 0, temp: 0 })
+    expect(dual.encode51({ mode: 5, hue: 0, sat: 1000, rgbBri: 1000, whiteBri: 50, temp: 0 })).toBe('AAUAAAPoA+gAMgAA')
+    expect(dual.decode51('nope')).toBeNull()
+  })
+
+  test('toVenus maps both parts', () => {
+    const ctx = dual.createContext()
+    const v = dual.toVenus({ 20: true, 51: dual.encode51({ mode: 7, hue: 120, sat: 500, rgbBri: 800, whiteBri: 300, temp: 1000 }) }, ctx, cfg)
+    expect(v).toEqual({
+      output_1: { State: 1, LightControls: [120, 50, 80, 0, 0] },
+      output_2: { State: 1, LightControls: [0, 0, 30, 0, 6500] }
+    })
+    // DP 20 off wins over mode
+    expect(dual.toVenus({ 20: false }, ctx, cfg).output_1.State).toBe(0)
+  })
+
+  test('DP 20 on with a stale "both off" mode restores the last mode (incl. mode 7)', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: dual.encode51({ mode: 7, hue: 0, sat: 0, rgbBri: 10, whiteBri: 10, temp: 0 }) }, ctx, cfg)
+    dual.toVenus({ 20: false, 51: dual.encode51({ mode: 4, hue: 0, sat: 0, rgbBri: 10, whiteBri: 10, temp: 0 }) }, ctx, cfg)
+    const v = dual.toVenus({ 20: true }, ctx, cfg)
+    expect(v.output_1.State).toBe(1)
+    expect(v.output_2.State).toBe(1)
+  })
+
+  test('toTuya builds the mode from both parts and always sends DP 20 + 51', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: 'AAUAAAPoA+gAMgAA' }, ctx, cfg) // white on
+    let dps = dual.toTuya('output_1', { State: 1 }, ctx, cfg)
+    expect(dps['20']).toBe(true)
+    expect(dual.decode51(dps['51']).mode).toBe(7)
+    dps = dual.toTuya('output_2', { State: 0 }, ctx, cfg)
+    expect(dual.decode51(dps['51']).mode).toBe(6)
+    dps = dual.toTuya('output_1', { State: 0 }, ctx, cfg)
+    expect(dps['20']).toBe(false)
+    expect(dual.decode51(dps['51']).mode).toBe(4)
+  })
+
+  test('toTuya keeps brightness and temperature from one CCT change together', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: 'AAUAAAPoA+gAMgAA' }, ctx, cfg)
+    const dps = dual.toTuya('output_2', { LightControls: [0, 0, 40, 0, 4350] }, ctx, cfg)
+    const mix = dual.decode51(dps['51'])
+    expect(mix.whiteBri).toBe(400)
+    expect(mix.temp).toBe(500)
+    expect(mix.mode).toBe(5) // brightness change doesn't switch anything on/off
+  })
+
+  test('kelvin range is configurable', () => {
+    const ctx = dual.createContext()
+    const v = dual.toVenus({ 51: dual.encode51({ mode: 5, hue: 0, sat: 0, rgbBri: 0, whiteBri: 1000, temp: 500 }) }, ctx, { kelvinMin: 2700, kelvinMax: 6300 })
+    expect(v.output_2.LightControls[4]).toBe(4500)
+  })
+
+  test('fromInput', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: dual.encode51({ mode: 6, hue: 10, sat: 1000, rgbBri: 1000, whiteBri: 1000, temp: 0 }) }, ctx, cfg)
+    expect(dual.fromInput(false, ctx, cfg)['20']).toBe(false)
+    let dps = dual.fromInput(true, ctx, cfg) // restores RGB
+    expect(dual.decode51(dps['51']).mode).toBe(6)
+    dps = dual.fromInput('toggle', ctx, cfg)
+    expect(dps['20']).toBe(false)
+    dps = dual.fromInput({ white: { on: true, brightness: 50, kelvin: 2200 }, rgb: { on: false } }, ctx, cfg)
+    expect(dual.decode51(dps['51'])).toMatchObject({ mode: 5, whiteBri: 500, temp: 0 })
+    dps = dual.fromInput({ rgb: { on: true, color: '#00ff00' } }, ctx, cfg)
+    expect(dual.decode51(dps['51'])).toMatchObject({ mode: 7, hue: 120, sat: 1000 })
+    expect(() => dual.fromInput({ rgb: { color: 'green' } }, ctx, cfg)).toThrow(/color/)
+  })
+
+  test('normalised and statusText', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: 'AAUAAAPoA+gAMgAA' }, ctx, cfg)
+    const n = dual.normalised(ctx, cfg)
+    expect(n).toEqual({
+      on: true,
+      rgb: { on: false, hue: 0, saturation: 100, brightness: 100, color: '#ff0000' },
+      white: { on: true, brightness: 5, kelvin: 2200 }
+    })
+    expect(dual.statusText(n)).toBe('White 5% 2200K')
+  })
+
+  test('outputs', () => {
+    expect(dual.outputs(cfg).map(o => [o.key, o.type, o.customName])).toEqual([
+      ['output_1', 11, 'Galley table RGB'],
+      ['output_2', 12, 'Galley table white']
+    ])
+  })
+})
+
+describe('standard-light', () => {
+  const all = { ...cfg, dpIds: ['20', '21', '22', '23', '24'] }
+
+  test('colour data format', () => {
+    expect(std.parseColour('007803e803e8')).toEqual({ h: 120, s: 1000, v: 1000 })
+    expect(std.formatColour({ h: 120, s: 1000, v: 1000 })).toBe('007803e803e8')
+    expect(std.parseColour('ff0000000003e8ff')).toBeNull()
+    expect(std.parseColour('ff000000000000')).toEqual({ h: 0, s: 1000, v: 1000 })
+  })
+
+  test('layout depends on DPs', () => {
+    expect(std.outputs(all).map(o => [o.key, o.type])).toEqual([['output_1', 11], ['output_2', 12]])
+    expect(std.outputs({ ...cfg, dpIds: ['20', '22', '23'] }).map(o => [o.key, o.type])).toEqual([['output_1', 12]])
+    expect(std.outputs({ ...cfg, dpIds: ['20', '22'] }).map(o => [o.key, o.type])).toEqual([['output_1', 2]])
+    expect(std.outputs({ ...cfg, dpIds: ['20'] }).map(o => [o.key, o.type])).toEqual([['output_1', 1]])
+  })
+
+  test('toVenus: modes are mutually exclusive', () => {
+    const ctx = std.createContext()
+    let v = std.toVenus({ 20: true, 21: 'colour', 22: 500, 23: 0, 24: '00f003e801f4' }, ctx, all)
+    expect(v).toEqual({
+      output_1: { State: 1, LightControls: [240, 100, 50, 0, 0] },
+      output_2: { State: 0, LightControls: [0, 0, 50, 0, 2200] }
+    })
+    v = std.toVenus({ 21: 'white' }, ctx, all)
+    expect(v.output_1.State).toBe(0)
+    expect(v.output_2.State).toBe(1)
+  })
+
+  test('toTuya', () => {
+    const ctx = std.createContext()
+    std.toVenus({ 20: true, 21: 'white', 22: 500, 23: 0, 24: '00f003e801f4' }, ctx, all)
+    expect(std.toTuya('output_1', { State: 1 }, ctx, all)).toEqual({ 20: true, 21: 'colour' })
+    expect(std.toTuya('output_1', { LightControls: [120, 100, 100, 0, 0] }, ctx, all)).toEqual({ 24: '007803e803e8' })
+    expect(std.toTuya('output_2', { State: 1 }, ctx, all)).toEqual({ 20: true, 21: 'white' })
+    expect(std.toTuya('output_2', { LightControls: [0, 0, 80, 0, 6500] }, ctx, all)).toEqual({ 22: 800, 23: 1000 })
+    // switching off the output that isn't lit does nothing
+    expect(std.toTuya('output_1', { State: 0 }, ctx, all)).toEqual({})
+    expect(std.toTuya('output_2', { State: 0 }, ctx, all)).toEqual({ 20: false })
+    const dim = { ...cfg, dpIds: ['20', '22'] }
+    expect(std.toTuya('output_1', { Dimming: 30 }, std.createContext(), dim)).toEqual({ 22: 300 })
+  })
+
+  test('fromInput', () => {
+    const ctx = std.createContext()
+    expect(std.fromInput('on', ctx, all)).toEqual({ 20: true })
+    expect(std.fromInput({ color: '#ff0000', brightness: 50 }, ctx, all)).toEqual({ 24: '000003e801f4', 21: 'colour' })
+    expect(std.fromInput({ kelvin: 6500, brightness: 20 }, ctx, all)).toEqual({ 22: 200, 23: 1000, 21: 'white' })
+  })
+})
+
+describe('detectProfile', () => {
+  test('picks the dual light for DP 51 devices and the standard light otherwise', () => {
+    expect(detectProfile('xdd', { 20: true, 51: 'AAUAAAPoA+gAMgAA' }).profile.id).toBe('dual-rgb-white-51')
+    expect(detectProfile('dj', ['20', '21', '22', '23', '24']).profile.id).toBe('standard-light')
+    expect(detectProfile('cz', ['1', '9'])).toBeNull()
+    expect(getProfile('standard-light')).toBe(std)
+  })
+})

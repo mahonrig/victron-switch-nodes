@@ -1,0 +1,327 @@
+<script type="text/javascript">
+  (function () {
+    const HA_CLIENT_ID = 'HA_3y9q4ak7g4ephrvke'
+    const HA_SCHEMA = 'haauthorize'
+
+    function post (url, body) {
+      return $.ajax({ url, method: 'POST', contentType: 'application/json', data: JSON.stringify(body), dataType: 'json' })
+    }
+    function errText (xhr) {
+      return (xhr && xhr.responseJSON && xhr.responseJSON.error) || 'Request failed'
+    }
+
+    RED.nodes.registerType('victron-tuya', {
+      category: 'Victron Energy',
+      color: '#f7ab3e',
+      defaults: {
+        name: { value: '' },
+        deviceId: { value: '', required: true },
+        ip: { value: '', required: true, validate: RED.validators.regex(/^[A-Za-z0-9.-]+$/) },
+        port: { value: 6668, validate: RED.validators.number() },
+        version: { value: 'auto' },
+        profile: { value: 'dual-rgb-white-51', required: true },
+        dpIds: { value: '' },
+        category: { value: '' },
+        group: { value: 'Lighting' },
+        showUi: { value: 1 },
+        output1Name: { value: '' },
+        output2Name: { value: '' },
+        kelvinMin: { value: 2200, validate: RED.validators.number() },
+        kelvinMax: { value: 6500, validate: RED.validators.number() }
+      },
+      credentials: {
+        localKey: { type: 'password' }
+      },
+      inputs: 1,
+      outputs: 1,
+      icon: 'font-awesome/fa-lightbulb-o',
+      paletteLabel: 'Tuya light',
+      outputLabels: ['light state'],
+      label: function () {
+        return this.name || 'Tuya light'
+      },
+      oneditprepare: function () {
+        const node = this
+        let pollTimer = null
+        let qr = null
+
+        // profiles
+        $.getJSON('victron-tuya/profiles').done(function (profiles) {
+          const $p = $('#node-input-profile').empty()
+          profiles.forEach(function (p) { $p.append($('<option>').val(p.id).text(p.label)) })
+          $p.val(node.profile)
+        })
+
+        // ---- Smart Life QR login --------------------------------------------------
+        function stopPolling () {
+          if (pollTimer) clearTimeout(pollTimer)
+          pollTimer = null
+        }
+        function qrStatus (text) { $('#victron-tuya-qr-status').text(text) }
+
+        $('#victron-tuya-advanced-toggle').on('click', function (e) {
+          e.preventDefault()
+          $('#victron-tuya-advanced').toggle()
+        })
+
+        $('#victron-tuya-qr-start').on('click', function () {
+          stopPolling()
+          const userCode = $('#victron-tuya-usercode').val().trim()
+          const clientId = $('#victron-tuya-clientid').val().trim() || HA_CLIENT_ID
+          const schema = $('#victron-tuya-schema').val().trim() || HA_SCHEMA
+          $('#victron-tuya-qr').empty()
+          $('#victron-tuya-devices').hide().empty()
+          qrStatus('Requesting QR code…')
+          post('victron-tuya/qr/start', { userCode, clientId, schema })
+            .done(function (r) {
+              qr = { token: r.token, userCode, clientId, started: Date.now() }
+              $('#victron-tuya-qr').html(r.svg)
+              qrStatus('Scan this with the Smart Life / Tuya Smart app (tap + or the scan icon), then confirm the login in the app.')
+              poll()
+            })
+            .fail(function (xhr) { qrStatus(errText(xhr)) })
+        })
+
+        function poll () {
+          pollTimer = setTimeout(function () {
+            if (!qr) return
+            if (Date.now() - qr.started > 5 * 60 * 1000) {
+              qrStatus('The QR code expired. Request a new one.')
+              $('#victron-tuya-qr').empty()
+              return
+            }
+            post('victron-tuya/qr/poll', { token: qr.token, userCode: qr.userCode, clientId: qr.clientId })
+              .done(function (r) {
+                if (!r.done) return poll()
+                $('#victron-tuya-qr').empty()
+                showDevices(r.devices)
+              })
+              .fail(function (xhr) {
+                qrStatus(errText(xhr))
+                $('#victron-tuya-qr').empty()
+              })
+          }, 2000)
+        }
+
+        function showDevices (devices) {
+          const usable = devices.filter(function (d) { return d.localKey })
+          qrStatus(usable.length
+            ? 'Logged in and out again. Pick the light (its key is copied into this node only):'
+            : 'No devices with a local key were found on this account.')
+          const $sel = $('#victron-tuya-devices').empty().show()
+          $sel.append($('<option>').val('').text('Select a device…'))
+          usable.forEach(function (d, i) {
+            $sel.append($('<option>').val(i).text(`${d.name} (${d.category || '?'}${d.homeName ? ', ' + d.homeName : ''})`))
+          })
+          $sel.off('change').on('change', function () {
+            const d = usable[$(this).val()]
+            if (!d) return
+            $('#node-input-deviceId').val(d.id)
+            $('#node-input-localKey').val(d.localKey)
+            $('#node-input-category').val(d.category || '')
+            if (!$('#node-input-name').val()) $('#node-input-name').val(d.name)
+            qrStatus(`Selected ${d.name}. Now find its IP on the LAN (or enter it) and press Test.`)
+          })
+        }
+
+        // ---- LAN discovery & test ----------------------------------------------------
+        $('#victron-tuya-discover').on('click', function () {
+          const $r = $('#victron-tuya-test-result').text('Listening for Tuya devices (6 s)…')
+          $.getJSON('victron-tuya/discover').done(function (r) {
+            const id = $('#node-input-deviceId').val().trim()
+            const me = r.devices.find(function (d) { return d.id === id })
+            if (me) {
+              $('#node-input-ip').val(me.ip)
+              if (me.version) $('#node-input-version').val(me.version)
+              $r.text(`Found at ${me.ip}, protocol ${me.version || '?'}.`)
+            } else {
+              const list = r.devices.map(function (d) { return `${d.id} @ ${d.ip} (v${d.version})` }).join(', ')
+              $r.text((r.devices.length ? 'This device id was not seen. Seen: ' + list : 'No broadcasts received.') +
+                (r.errors.length ? ' (' + r.errors.join('; ') + ')' : '') +
+                ' Enter the IP manually, e.g. from your router.')
+            }
+          }).fail(function (xhr) { $r.text(errText(xhr)) })
+        })
+
+        $('#victron-tuya-test').on('click', function () {
+          const $r = $('#victron-tuya-test-result').text('Connecting to the light…')
+          post('victron-tuya/probe', {
+            nodeId: node.id,
+            deviceId: $('#node-input-deviceId').val().trim(),
+            localKey: $('#node-input-localKey').val(),
+            ip: $('#node-input-ip').val().trim(),
+            port: $('#node-input-port').val(),
+            version: $('#node-input-version').val(),
+            category: $('#node-input-category').val()
+          }).done(function (r) {
+            $('#node-input-dpIds').val(Object.keys(r.dps).join(','))
+            if (r.profile) $('#node-input-profile').val(r.profile)
+            $r.text(`OK, protocol ${r.version}${r.fromRunningNode ? ' (from the deployed node)' : ''}. ` +
+              `Data points: ${JSON.stringify(r.dps)}. ` +
+              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile yet.'))
+          }).fail(function (xhr) { $r.text(errText(xhr)) })
+        })
+
+        this._stopPolling = stopPolling
+      },
+      oneditsave: function () { if (this._stopPolling) this._stopPolling() },
+      oneditcancel: function () { if (this._stopPolling) this._stopPolling() }
+    })
+  })()
+</script>
+
+<script type="text/html" data-template-name="victron-tuya">
+  <div class="form-row">
+    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-input-name" placeholder="Device name shown on the GX">
+  </div>
+
+  <h4>Get ID and key from Smart Life <span style="font-weight: normal; font-size: 0.85em">(optional, one time)</span></h4>
+  <div class="form-row">
+    <label for="victron-tuya-usercode"><i class="fa fa-user"></i> User code</label>
+    <input type="text" id="victron-tuya-usercode" placeholder="App: Me → Settings → Account and Security → User Code" style="width: 55%">
+    <button type="button" id="victron-tuya-qr-start" class="red-ui-button"><i class="fa fa-qrcode"></i> QR code</button>
+  </div>
+  <div class="form-row">
+    <label></label>
+    <a href="#" id="victron-tuya-advanced-toggle" style="font-size: 0.85em">Advanced: client ID</a>
+  </div>
+  <div id="victron-tuya-advanced" style="display: none">
+    <div class="form-row">
+      <label for="victron-tuya-clientid">Client ID</label>
+      <input type="text" id="victron-tuya-clientid" placeholder="HA_3y9q4ak7g4ephrvke">
+    </div>
+    <div class="form-row">
+      <label for="victron-tuya-schema">Schema</label>
+      <input type="text" id="victron-tuya-schema" placeholder="haauthorize">
+    </div>
+    <div class="form-tips">The QR login is Tuya's "device sharing" login. It needs a client ID registered with Tuya;
+      the default is the one Home Assistant registered, the only one known to work. It is used once to read the
+      device's ID and local key; control never uses the cloud.</div>
+  </div>
+  <div class="form-row">
+    <label></label>
+    <div style="display: inline-block; width: 70%">
+      <div id="victron-tuya-qr"></div>
+      <div id="victron-tuya-qr-status" style="font-size: 0.9em; opacity: 0.8"></div>
+      <select id="victron-tuya-devices" style="display: none; width: 100%; margin-top: 6px"></select>
+    </div>
+  </div>
+
+  <h4>Device</h4>
+  <div class="form-row">
+    <label for="node-input-deviceId"><i class="fa fa-id-badge"></i> Device ID</label>
+    <input type="text" id="node-input-deviceId">
+  </div>
+  <div class="form-row">
+    <label for="node-input-localKey"><i class="fa fa-key"></i> Local key</label>
+    <input type="password" id="node-input-localKey" autocomplete="off">
+  </div>
+  <div class="form-row">
+    <label for="node-input-ip"><i class="fa fa-globe"></i> IP address</label>
+    <input type="text" id="node-input-ip" placeholder="192.168.1.60" style="width: 40%">
+    <input type="text" id="node-input-port" style="width: 60px" title="Port">
+    <button type="button" id="victron-tuya-discover" class="red-ui-button" title="Find on LAN"><i class="fa fa-search"></i></button>
+  </div>
+  <div class="form-row">
+    <label for="node-input-version"><i class="fa fa-code-fork"></i> Protocol</label>
+    <select id="node-input-version" style="width: 40%">
+      <option value="auto">Detect</option>
+      <option value="3.5">3.5</option>
+      <option value="3.4">3.4</option>
+      <option value="3.3">3.3</option>
+      <option value="3.1">3.1</option>
+    </select>
+    <button type="button" id="victron-tuya-test" class="red-ui-button"><i class="fa fa-plug"></i> Test</button>
+  </div>
+  <div class="form-row">
+    <label></label>
+    <span id="victron-tuya-test-result" style="display: inline-block; width: 70%; font-size: 0.9em; opacity: 0.8; word-break: break-all"></span>
+  </div>
+  <input type="hidden" id="node-input-category">
+
+  <h4>On the GX</h4>
+  <div class="form-row">
+    <label for="node-input-profile"><i class="fa fa-sliders"></i> Profile</label>
+    <select id="node-input-profile" style="width: 70%"></select>
+  </div>
+  <div class="form-row">
+    <label for="node-input-dpIds"><i class="fa fa-list-ol"></i> Data points</label>
+    <input type="text" id="node-input-dpIds" placeholder="filled in by Test, e.g. 20,21,22,23,24">
+  </div>
+  <div class="form-row">
+    <label for="node-input-output1Name"><i class="fa fa-tag"></i> Output 1</label>
+    <input type="text" id="node-input-output1Name" placeholder="Default: '<name> RGB' / '<name> colour'">
+  </div>
+  <div class="form-row">
+    <label for="node-input-output2Name"><i class="fa fa-tag"></i> Output 2</label>
+    <input type="text" id="node-input-output2Name" placeholder="Default: '<name> white'">
+  </div>
+  <div class="form-row">
+    <label for="node-input-kelvinMin"><i class="fa fa-thermometer-half"></i> White range</label>
+    <input type="text" id="node-input-kelvinMin" style="width: 70px"> –
+    <input type="text" id="node-input-kelvinMax" style="width: 70px"> K
+  </div>
+  <div class="form-row">
+    <label for="node-input-group"><i class="fa fa-object-group"></i> Group</label>
+    <input type="text" id="node-input-group" placeholder="Lighting">
+  </div>
+  <div class="form-row">
+    <label for="node-input-showUi"><i class="fa fa-eye"></i> Show in</label>
+    <select id="node-input-showUi">
+      <option value="1">All UIs</option>
+      <option value="2">Local UI only</option>
+      <option value="4">Remote UIs only (VRM)</option>
+      <option value="0">Hidden</option>
+    </select>
+  </div>
+</script>
+
+<script type="text/html" data-help-name="victron-tuya">
+  <p>Makes a Tuya Wi-Fi light (Smart Life / Tuya Smart) appear as a switch on a Victron GX device, and keeps the
+  two in sync both ways. The light is controlled <b>locally</b> over your network; the Tuya cloud is not used.</p>
+
+  <h3>Setup</h3>
+  <ol>
+    <li><b>ID and local key.</b> Either enter them, or use <i>Get ID and key from Smart Life</i>: enter the
+      <i>User code</i> from the app (Me → Settings → Account and Security → User Code), press <i>QR code</i>,
+      scan it with the app and confirm. Pick the light from the list. This logs in once and out again; nothing
+      is stored except the selected light's key, which is kept in Node-RED's encrypted credentials.</li>
+    <li><b>IP address.</b> Press 🔍 to listen for the light's broadcasts, or enter the IP (a fixed DHCP lease is
+      recommended).</li>
+    <li><b>Test.</b> Connects to the light, reads its data points and picks a matching profile.</li>
+  </ol>
+  <p>Many Tuya devices accept only <b>one</b> local connection: disable other local integrations for the same
+    light (e.g. node-red-contrib-tuya-devices, Home Assistant local Tuya).</p>
+  <p>The local key changes if the light is removed from the app and paired again; then fetch it again.</p>
+
+  <h3>Profiles</h3>
+  <dl>
+    <dt>RGB + white light (DP 20 + 51)</dt>
+    <dd>Lights with a separate RGB part and white part (e.g. ceiling/table lights with an RGB ring). Output 1 is an
+      RGB colour wheel, output 2 a white colour-temperature wheel; both can be on at once.</dd>
+    <dt>Standard Tuya light (DP 20-24)</dt>
+    <dd>Most bulbs and strips. A colour output (if the light has colour) and a white output (colour temperature,
+      dimmer or switch, depending on the light). The light is in one mode at a time.</dd>
+  </dl>
+
+  <h3>Inputs</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">boolean | string | object</span></dt>
+    <dd>
+      <code>true</code>/<code>false</code>/<code>1</code>/<code>0</code>/<code>"toggle"</code>, or per profile:
+      <ul>
+        <li>RGB + white: <code>{ rgb: { on, hue, saturation, brightness, color }, white: { on, brightness, kelvin } }</code></li>
+        <li>Standard: <code>{ on, brightness, kelvin, color: "#rrggbb", mode: "white"|"colour" }</code></li>
+        <li>Any profile: <code>{ dps: { "20": true } }</code> sends raw data points</li>
+      </ul>
+    </dd>
+  </dl>
+
+  <h3>Outputs</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">object</span></dt><dd>The light's state, as above.</dd>
+    <dt>dps <span class="property-type">object</span></dt><dd>Raw Tuya data points.</dd>
+    <dt>source <span class="property-type">string</span></dt><dd><code>"device"</code> (app, remote, wall switch), <code>"venus"</code> or <code>"input"</code>.</dd>
+  </dl>
+</script>

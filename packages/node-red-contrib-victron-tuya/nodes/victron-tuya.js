@@ -1,0 +1,173 @@
+/**
+ * victron-tuya: one node per Tuya Wi-Fi light. Publishes a Venus OS switch device whose
+ * outputs come from a device profile, and keeps it in sync with the light over the local
+ * Tuya protocol. No cloud is used for control; the cloud is only (optionally) contacted
+ * from the editor, once, to read the device's id and local key.
+ */
+const QRCode = require('qrcode-svg')
+const { createSwitchDevice } = require('victron-virtual-switch-core')
+const { TuyaClient } = require('../lib/tuya-client')
+const { TuyaVenusBridge } = require('../lib/bridge')
+const { getProfile, detectProfile, listProfiles } = require('../lib/profiles')
+const { discover } = require('../lib/discover')
+const cloud = require('../lib/cloud-login')
+
+const PASSWORD_PLACEHOLDER = '__PWRD__'
+
+function parseDpIds (v) {
+  if (Array.isArray(v)) return v.map(String)
+  return String(v || '').split(',').map(s => s.trim()).filter(Boolean)
+}
+
+module.exports = function (RED) {
+  // running nodes by Tuya device id, so the editor's "Test" can reuse their connection
+  const running = new Map()
+
+  function VictronTuyaNode (config) {
+    RED.nodes.createNode(this, config)
+    const node = this
+    const key = node.credentials && node.credentials.localKey
+    const profile = getProfile(config.profile)
+
+    const fail = (text) => {
+      node.status({ fill: 'red', shape: 'ring', text })
+      node.on('input', (msg, send, done) => done(new Error(text)))
+    }
+    if (!profile) return fail('Choose a device profile')
+    if (!config.deviceId || !key || !config.ip) return fail('Set device ID, local key and IP')
+
+    const name = config.name || 'Tuya light'
+    const cfg = {
+      name,
+      group: config.group || '',
+      showUi: Number(config.showUi ?? 1),
+      dpIds: parseDpIds(config.dpIds),
+      output1Name: config.output1Name,
+      output2Name: config.output2Name,
+      kelvinMin: Number(config.kelvinMin) || 2200,
+      kelvinMax: Number(config.kelvinMax) || 6500
+    }
+
+    let client
+    try {
+      client = new TuyaClient({ id: config.deviceId, key, ip: config.ip, port: Number(config.port) || 6668, version: config.version || 'auto' })
+    } catch (err) {
+      return fail(err.message)
+    }
+    const device = createSwitchDevice(RED, { id: node.id, customName: name, serial: config.deviceId, outputs: profile.outputs(cfg) })
+    const bridge = new TuyaVenusBridge({ device, client, profile, config: cfg })
+    running.set(config.deviceId, { client, nodeId: node.id })
+
+    let venusReady = false
+    let deviceOnline = false
+    let stateText = ''
+    function updateStatus () {
+      if (!deviceOnline) return node.status({ fill: 'red', shape: 'ring', text: `Light ${config.ip} offline` })
+      if (!venusReady) return node.status({ fill: 'yellow', shape: 'ring', text: 'Waiting for Venus D-Bus' })
+      node.status({ fill: 'green', shape: 'dot', text: `${stateText || 'Connected'} (#${device.iface.DeviceInstance})` })
+    }
+
+    device.on('registered', () => { venusReady = true; updateStatus() })
+    device.on('disconnected', () => { venusReady = false; updateStatus() })
+    device.on('error', err => { node.debug(`Venus D-Bus: ${err.message}`); venusReady = device.registered; updateStatus() })
+    device.on('warning', msg => node.warn(msg))
+    client.on('error', err => node.debug(`Tuya ${config.ip}: ${err.message}`))
+    bridge.on('online', (online, version) => {
+      deviceOnline = online
+      if (online) node.debug(`connected to ${config.ip} using protocol ${version}`)
+      updateStatus()
+    })
+    bridge.on('warning', msg => node.warn(msg))
+    bridge.on('state', (payload, dps, source) => {
+      stateText = profile.statusText(payload)
+      updateStatus()
+      node.send({ topic: name, payload, dps, source })
+    })
+
+    node.on('input', (msg, send, done) => {
+      try {
+        bridge.handleInput(msg.payload)
+        done()
+      } catch (err) {
+        done(err)
+      }
+    })
+
+    node.on('close', (removed, done) => {
+      if (running.get(config.deviceId)?.nodeId === node.id) running.delete(config.deviceId)
+      bridge.stop()
+      client.stop()
+      device.close(removed).then(() => done(), () => done())
+    })
+
+    updateStatus()
+    bridge.start()
+  }
+
+  RED.nodes.registerType('victron-tuya', VictronTuyaNode, {
+    credentials: { localKey: { type: 'password' } }
+  })
+
+  // ---- editor helpers -------------------------------------------------------------
+  // These can return local keys, so they need write permission.
+  const perm = RED.auth.needsPermission('victron-tuya.write')
+  const fail = (res, err, status = 400) => res.status(status).json({ error: err.message || String(err), code: err.code })
+
+  RED.httpAdmin.get('/victron-tuya/profiles', perm, (req, res) => res.json(listProfiles()))
+
+  RED.httpAdmin.post('/victron-tuya/qr/start', perm, async (req, res) => {
+    try {
+      const { userCode, clientId, schema } = req.body || {}
+      const { token, qrContent } = await cloud.startQrLogin({
+        userCode,
+        clientId: clientId || cloud.DEFAULT_CLIENT_ID,
+        schema: schema || cloud.DEFAULT_SCHEMA
+      })
+      const svg = new QRCode({ content: qrContent, ecl: 'Q', padding: 2, width: 220, height: 220, join: true }).svg()
+      res.json({ token, svg })
+    } catch (err) {
+      fail(res, err, 502)
+    }
+  })
+
+  RED.httpAdmin.post('/victron-tuya/qr/poll', perm, async (req, res) => {
+    try {
+      const { token, userCode, clientId } = req.body || {}
+      const r = await cloud.pollQrLogin({ token, userCode, clientId: clientId || cloud.DEFAULT_CLIENT_ID })
+      if (!r.done) return res.json({ done: false })
+      const devices = await cloud.listDevices(r.session) // logs the session out afterwards
+      res.json({ done: true, devices })
+    } catch (err) {
+      fail(res, err, 502)
+    }
+  })
+
+  RED.httpAdmin.get('/victron-tuya/discover', perm, async (req, res) => {
+    try {
+      res.json(await discover({ timeoutMs: 6000 }))
+    } catch (err) {
+      fail(res, err, 500)
+    }
+  })
+
+  RED.httpAdmin.post('/victron-tuya/probe', perm, async (req, res) => {
+    const { nodeId, deviceId, ip, port, version, category } = req.body || {}
+    let key = (req.body || {}).localKey
+    if ((!key || key === PASSWORD_PLACEHOLDER) && nodeId) key = RED.nodes.getCredentials(nodeId)?.localKey
+    const suggest = (dps) => {
+      const best = detectProfile(category, dps)
+      return best ? best.profile.id : null
+    }
+    // the light may accept only one local connection: reuse the deployed node's
+    const live = running.get(deviceId)
+    if (live && live.client.connected && Object.keys(live.client.dps).length) {
+      return res.json({ version: live.client.activeVersion, dps: live.client.dps, profile: suggest(live.client.dps), fromRunningNode: true })
+    }
+    try {
+      const r = await TuyaClient.probe({ id: deviceId, key, ip, port: Number(port) || 6668, version: version || 'auto', timeoutMs: 5000 })
+      res.json({ ...r, profile: suggest(r.dps) })
+    } catch (err) {
+      fail(res, err, 502)
+    }
+  })
+}

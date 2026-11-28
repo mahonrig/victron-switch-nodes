@@ -1,0 +1,57 @@
+[
+  {
+    "id": "b2c0de0000000001",
+    "type": "victron-tuya",
+    "name": "Galley table",
+    "deviceId": "",
+    "ip": "192.168.1.60",
+    "port": 6668,
+    "version": "auto",
+    "profile": "dual-rgb-white-51",
+    "dpIds": "20,51",
+    "category": "xdd",
+    "group": "Lighting",
+    "showUi": 1,
+    "output1Name": "",
+    "output2Name": "",
+    "kelvinMin": 2200,
+    "kelvinMax": 6500,
+    "x": 420,
+    "y": 120,
+    "wires": [["b2c0de0000000004"]]
+  },
+  {
+    "id": "b2c0de0000000002",
+    "type": "inject",
+    "name": "Toggle",
+    "props": [{ "p": "payload" }],
+    "payload": "toggle",
+    "payloadType": "str",
+    "x": 170,
+    "y": 80,
+    "wires": [["b2c0de0000000001"]]
+  },
+  {
+    "id": "b2c0de0000000003",
+    "type": "inject",
+    "name": "Warm white 40%",
+    "props": [{ "p": "payload" }],
+    "payload": "{\"white\":{\"on\":true,\"brightness\":40,\"kelvin\":2700},\"rgb\":{\"on\":false}}",
+    "payloadType": "json",
+    "x": 180,
+    "y": 160,
+    "wires": [["b2c0de0000000001"]]
+  },
+  {
+    "id": "b2c0de0000000004",
+    "type": "debug",
+    "name": "Light state",
+    "active": true,
+    "tosidebar": true,
+    "complete": "true",
+    "targetType": "full",
+    "x": 640,
+    "y": 120,
+    "wires": []
+  }
+]

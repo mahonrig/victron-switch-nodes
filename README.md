@@ -7,12 +7,12 @@ Users install only the device packages they need.
 |---|---|
 | [`victron-virtual-switch-core`](packages/victron-virtual-switch-core) | Shared library: Venus D-Bus switch device, persistence, cleanup |
 | [`node-red-contrib-victron-wled`](packages/node-red-contrib-victron-wled) | WLED controller → switch with an RGB(W) light and a preset dropdown |
-| `node-red-contrib-victron-tuya` | *planned*: Tuya lights, using the same core |
+| [`node-red-contrib-victron-tuya`](packages/node-red-contrib-victron-tuya) | Tuya Wi-Fi lights → switch, local control only, optional one-time QR key fetch |
 
 ## Development
 
 ```
-npm install         # installs both workspaces, linked
+npm install         # installs all workspaces, linked
 npm test            # jest: unit tests and fake-WLED/fake-D-Bus integration tests
 npm run lint        # standard
 ```
@@ -31,7 +31,7 @@ dependencies from the repo instead of `~/.node-red`.
 ### Installing on the GX before publishing
 
 ```
-npm pack -w victron-virtual-switch-core -w node-red-contrib-victron-wled
+npm pack -w victron-virtual-switch-core -w node-red-contrib-victron-wled -w node-red-contrib-victron-tuya
 scp *.tgz root@<gx-ip>:/data/home/nodered/.node-red/
 ssh root@<gx-ip> 'cd /data/home/nodered/.node-red && npm install ./victron-virtual-switch-core-*.tgz ./node-red-contrib-victron-wled-*.tgz && svc -t /service/node-red-venus'
 ```

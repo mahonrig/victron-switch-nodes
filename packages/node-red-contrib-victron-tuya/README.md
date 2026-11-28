@@ -1,0 +1,77 @@
+# node-red-contrib-victron-tuya
+
+Makes a **Tuya Wi-Fi light** (Smart Life / Tuya Smart app) appear as a **switch on a Victron GX
+device** (Venus OS) and keeps the two in sync both ways. One node per light, nothing to wire.
+
+- **Local control only.** The node talks to the light directly on your network (Tuya protocol
+  3.1–3.5 via [tuyapi](https://github.com/codetheweb/tuyapi)). It never uses the Tuya cloud for control.
+- **No Tuya developer account needed.** The editor can fetch the light's ID and local key with a
+  one-time QR-code login in the Smart Life app. Or you can enter them yourself.
+- Changes made in the app, with the light's remote or a wall switch show up on the GX straight away. The light
+  pushes its state, so the node doesn't poll.
+- If the light is unreachable, the GX shows an *output fault*. It reconnects by itself.
+
+## Supported lights
+
+Each light type is handled by a **profile**:
+
+| Profile | Lights | On the GX |
+|---|---|---|
+| RGB + white light (DP 20 + 51) | Ceiling or table lights with a separate RGB part and white part (category `xdd`) | RGB colour wheel + white colour-temperature wheel; both can be on at once |
+| Standard Tuya light (DP 20–24) | Most bulbs, strips and downlights | Colour wheel (if the light has colour) + white output (colour temperature, dimmer or switch, depending on the light) |
+
+The editor's **Test** button reads the light's data points and picks the profile. Other device types
+(plugs, fans, …) can be added as new profiles. See `lib/profiles/`.
+
+## Setup
+
+1. Add a **Tuya light** node (Victron Energy category).
+2. **ID and local key.** Either:
+   - Enter the *User code* from the app (*Me → Settings → Account and Security → User Code*) and press **QR code**.
+     Scan the QR code with the app and confirm the login there. Then pick the light from the list.
+   - Or enter the device ID and local key yourself, if you already have them.
+3. **IP address.** Press 🔍 to listen for the light's broadcasts, or enter the IP yourself. Give the light a fixed
+   DHCP lease on your router.
+4. Press **Test**, check the profile and output names, then deploy.
+
+### About the QR login
+
+The QR login uses Tuya's "device sharing" login (the same one Home Assistant's Tuya integration uses).
+It needs a client ID registered with Tuya. The default is Home Assistant's, the only one known to work, and you
+can change it under *Advanced*. The node:
+
+- logs in once, reads the device list, and logs out again
+- stores nothing except the key of the light you select, which is kept in Node-RED's encrypted
+  credentials and is not included when you export the flow
+
+If Tuya ever blocks this login, enter the key yourself instead. Control is not affected either way.
+
+The local key changes when the light is removed from the app and paired again. If that happens, fetch it again.
+
+### One connection only
+
+Many Tuya devices accept **only one local connection**. Disable any other local integration for the same
+light, such as node-red-contrib-tuya-devices or Home Assistant's local Tuya, or this node can't connect.
+The editor's **Test** button reuses the deployed node's connection.
+
+## Input
+
+| `msg.payload` | Effect |
+|---|---|
+| `true` / `false` / `1` / `0` / `"toggle"` | switch the light on or off (restoring the last colour mode) |
+| `{ rgb: {on, hue, saturation, brightness, color}, white: {on, brightness, kelvin} }` | RGB + white profile |
+| `{ on, brightness, kelvin, color: "#rrggbb", mode: "white" \| "colour" }` | standard profile |
+| `{ dps: { "20": true } }` | send raw Tuya data points |
+
+## Output
+
+```js
+msg.payload = { ... }        // the light's state, in the same shape as the input
+msg.dps     = { '20': true, '51': '...' }   // raw data points
+msg.source  = 'device' | 'venus' | 'input'
+```
+
+## Migrating from node-red-contrib-tuya-devices + virtual switches
+
+Disable or delete the old tuya-devices nodes for this light, the two `victron-virtual-switch` nodes and
+the function nodes between them. Then add one **Tuya light** node. The local key from your old setup works.

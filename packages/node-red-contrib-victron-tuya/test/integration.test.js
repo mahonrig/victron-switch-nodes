@@ -1,0 +1,189 @@
+/**
+ * Fake 3.5 Tuya device ↔ real tuyapi (TuyaClient) ↔ bridge ↔ SwitchDevice ↔ real
+ * dbus-victron-virtual ↔ fake D-Bus (where the test plays the GX GUI).
+ */
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { SwitchDevice } = require('victron-virtual-switch-core')
+const { TuyaClient } = require('../lib/tuya-client')
+const { TuyaVenusBridge } = require('../lib/bridge')
+const { getProfile } = require('../lib/profiles')
+const dual = require('../lib/profiles/dual-rgb-white-51')
+const { createFakeTuyaDevice } = require('./fake-tuya-device')
+const { FakeBus, fakeDbus } = require('../../victron-virtual-switch-core/test/fake-bus')
+
+const RED = { settings: {}, nodes: { eachNode: () => {} } }
+const KEY = '0123456789abcdef'
+
+function waitFor (fn, { timeout = 4000, interval = 10 } = {}) {
+  const start = Date.now()
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      let ok = false
+      try { ok = fn() } catch (e) {}
+      if (ok) return resolve()
+      if (Date.now() - start > timeout) return reject(new Error('waitFor timed out: ' + fn.toString()))
+      setTimeout(tick, interval)
+    }
+    tick()
+  })
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+let fake, dir, dbus, device, client, bridge, outputs
+
+async function setup ({ profileId = 'dual-rgb-white-51', dps, config = {}, version = '3.5' } = {}) {
+  fake = await createFakeTuyaDevice({ localKey: KEY, dps }).listen()
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vtuya-'))
+  dbus = fakeDbus(() => new FakeBus())
+  const profile = getProfile(profileId)
+  const cfg = { name: 'Galley table', group: 'Lighting', ...config }
+  device = new SwitchDevice(RED, { id: 'tuya.1', customName: cfg.name, outputs: profile.outputs(cfg) },
+    { dbus, env: {}, persistDir: dir, cleanupDelayMs: -1, persistDelayMs: 5 })
+  await device.ready
+  client = new TuyaClient({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, version, throttleMs: 20, minBackoffMs: 50, connectTimeoutMs: 1500 })
+  bridge = new TuyaVenusBridge({ device, client, profile, config: cfg, settleMs: 100 })
+  outputs = []
+  bridge.on('state', (payload, raw, source) => outputs.push({ payload, raw, source }))
+  bridge.start()
+  await waitFor(() => bridge.online && bridge.haveState)
+}
+
+afterEach(async () => {
+  bridge && bridge.stop()
+  client && client.stop()
+  device && await device.close(true)
+  fake && await fake.close()
+  dir && fs.rmSync(dir, { recursive: true, force: true })
+  bridge = client = device = fake = dir = null
+})
+
+const gx = () => dbus.buses[0]
+const mixOf = () => dual.decode51(fake.dps['51'])
+
+describe('dual RGB + white light (protocol 3.5)', () => {
+  const initial = { 20: true, 51: 'AAUAAAPoA+gAMgAA' } // white on at 5%
+
+  test('initial state reaches Venus', async () => {
+    await setup({ dps: initial })
+    expect(device.get('output_1', 'State')).toBe(0)
+    expect(device.get('output_2', 'State')).toBe(1)
+    expect(device.get('output_2', 'LightControls')).toEqual([0, 0, 5, 0, 2200])
+    expect(device.get('output_2', 'Status')).toBe(0x09)
+    expect(device.get('output_1', 'Settings/Type')).toBe(11)
+    expect(device.get('output_2', 'Settings/Type')).toBe(12)
+    expect(client.activeVersion).toBe('3.5')
+    expect(outputs.at(-1)).toMatchObject({ source: 'device', payload: { white: { on: true, brightness: 5 } } })
+  })
+
+  test('GX changes reach the light, both parts can be on (mode 7)', async () => {
+    await setup({ dps: initial })
+    gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => mixOf().mode === 7)
+    expect(fake.dps['20']).toBe(true)
+
+    gx().gxSetValue('SwitchableOutput/output_1/LightControls', 'ai', [240, 80, 60, 0, 0])
+    await waitFor(() => mixOf().hue === 240)
+    expect(mixOf()).toMatchObject({ sat: 800, rgbBri: 600, mode: 7 })
+
+    gx().gxSetValue('SwitchableOutput/output_2/LightControls', 'ai', [0, 0, 70, 0, 6500])
+    await waitFor(() => mixOf().whiteBri === 700)
+    expect(mixOf().temp).toBe(1000)
+
+    gx().gxSetValue('SwitchableOutput/output_2/State', 'i', 0)
+    gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 0)
+    await waitFor(() => fake.dps['20'] === false)
+    expect(mixOf().mode).toBe(4)
+
+    const before = fake.received.length
+    await sleep(300)
+    expect(fake.received.length).toBe(before) // no echo loop
+    expect(device.get('output_1', 'State')).toBe(0)
+  })
+
+  test('changes from the app / remote reach Venus', async () => {
+    await setup({ dps: initial })
+    fake.externalChange({ 51: dual.encode51({ mode: 6, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 50, temp: 0 }) })
+    await waitFor(() => device.get('output_1', 'State') === 1)
+    expect(device.get('output_1', 'LightControls')).toEqual([120, 100, 50, 0, 0])
+    expect(device.get('output_2', 'State')).toBe(0)
+
+    fake.externalChange({ 20: false })
+    await waitFor(() => device.get('output_1', 'State') === 0)
+    // remote switches back on: only DP 20 is reported, the last mode is restored
+    fake.externalChange({ 20: true })
+    await waitFor(() => device.get('output_1', 'State') === 1)
+    expect(outputs.at(-1).source).toBe('device')
+  })
+
+  test('rapid slider changes are coalesced', async () => {
+    await setup({ dps: initial })
+    const before = fake.received.length
+    for (let b = 10; b <= 60; b += 5) gx().gxSetValue('SwitchableOutput/output_2/LightControls', 'ai', [0, 0, b, 0, 2200])
+    await waitFor(() => mixOf().whiteBri === 600)
+    expect(fake.received.length - before).toBeLessThanOrEqual(3)
+    await sleep(250)
+    expect(device.get('output_2', 'LightControls')[2]).toBe(60)
+  })
+
+  test('node input', async () => {
+    await setup({ dps: initial })
+    bridge.handleInput(false)
+    await waitFor(() => fake.dps['20'] === false)
+    bridge.handleInput(true) // restores white
+    await waitFor(() => fake.dps['20'] === true && mixOf().mode === 5)
+    bridge.handleInput({ rgb: { on: true, color: '#0000ff', brightness: 40 } })
+    await waitFor(() => mixOf().mode === 7 && mixOf().hue === 240)
+    bridge.handleInput({ dps: { 20: false } })
+    await waitFor(() => fake.dps['20'] === false)
+    expect(() => bridge.handleInput('maybe')).toThrow()
+  })
+
+  test('device drop marks a fault and recovers', async () => {
+    await setup({ dps: initial })
+    fake.dropClients()
+    await waitFor(() => device.get('output_2', 'Status') === 0x08)
+    expect(device.get('output_1', 'Status')).toBe(0x08)
+    await waitFor(() => bridge.online)
+    await waitFor(() => device.get('output_2', 'Status') === 0x09)
+    expect(fake.connections).toBeGreaterThanOrEqual(2)
+  })
+
+  test('auto protocol detection finds 3.5', async () => {
+    await setup({ dps: initial, version: 'auto' })
+    expect(client.activeVersion).toBe('3.5')
+  })
+
+  test('the local key is not in any emitted state', async () => {
+    await setup({ dps: initial })
+    expect(JSON.stringify(outputs)).not.toContain(KEY)
+  })
+})
+
+describe('standard light (protocol 3.5)', () => {
+  const dpIds = ['20', '21', '22', '23', '24']
+  const initial = { 20: true, 21: 'white', 22: 500, 23: 0, 24: '000003e803e8' }
+
+  test('colour and white outputs are mutually exclusive', async () => {
+    await setup({ profileId: 'standard-light', dps: initial, config: { dpIds } })
+    expect(device.get('output_2', 'State')).toBe(1)
+    gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => fake.dps['21'] === 'colour')
+    await waitFor(() => device.get('output_2', 'State') === 0)
+    expect(device.get('output_1', 'State')).toBe(1)
+    gx().gxSetValue('SwitchableOutput/output_1/LightControls', 'ai', [120, 100, 100, 0, 0])
+    await waitFor(() => fake.dps['24'] === '007803e803e8')
+  })
+})
+
+describe('TuyaClient.probe', () => {
+  test('reads DPs with auto version and fails cleanly on a wrong key', async () => {
+    fake = await createFakeTuyaDevice({ localKey: KEY, dps: { 20: true, 51: 'AAUAAAPoA+gAMgAA' } }).listen()
+    const res = await TuyaClient.probe({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, timeoutMs: 1500 })
+    expect(res).toEqual({ version: '3.5', dps: { 20: true, 51: 'AAUAAAPoA+gAMgAA' } })
+    await expect(TuyaClient.probe({ id: fake.id, key: 'ffffffffffffffff', ip: '127.0.0.1', port: fake.port, version: '3.5', timeoutMs: 1000 }))
+      .rejects.toThrow(/Could not read the device/)
+    expect(fake.sockets.size).toBe(0) // probe released the connection
+  }, 15000)
+})
