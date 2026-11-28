@@ -97,10 +97,59 @@ function signRequest ({ clientId, accessToken, refreshToken, rid = crypto.random
 
 // ---- HTTP ------------------------------------------------------------------------
 
-async function fetchJson (fetchImpl, url, init = {}) {
-  const res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(20000) })
-  if (!res.ok) throw new TuyaCloudError(`HTTP ${res.status}`, res.statusText)
-  return res.json()
+/** Node's fetch reports every network problem as "fetch failed"; the reason is in err.cause. */
+function describeNetworkError (err) {
+  if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) return 'timed out'
+  const cause = err && err.cause
+  const code = cause && (cause.code || cause.errno)
+  const msg = (cause && cause.message) || (err && err.message) || String(err)
+  return code && !String(msg).includes(code) ? `${code} ${msg}` : msg
+}
+
+function networkError (step, url, err) {
+  let host = ''
+  try { host = new URL(url).host } catch (e) {}
+  const e = new Error(`${step}${host ? ' (' + host + ')' : ''}: ${describeNetworkError(err)}`)
+  e.code = 'NETWORK'
+  e.transient = true
+  return e
+}
+
+function isTransient (err) {
+  return !!(err && (err.transient || /QPS_LIMIT|DEGRADE/i.test(err.tuyaMessage || '')))
+}
+
+async function fetchJson (fetchImpl, url, init = {}, step = 'request') {
+  let res
+  try {
+    res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(20000) })
+  } catch (err) {
+    throw networkError(step, url, err)
+  }
+  if (!res.ok) {
+    const e = new TuyaCloudError(`HTTP ${res.status}`, `${step}: ${res.statusText}`)
+    e.transient = res.status >= 500 || res.status === 429
+    throw e
+  }
+  try {
+    return await res.json()
+  } catch (err) {
+    throw networkError(step, url, err)
+  }
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+/** Run fn, retrying transient (network / 5xx / rate-limit) failures. */
+async function withRetry (fn, { attempts = 3, delayMs = 1000 } = {}) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (i >= attempts || !isTransient(err)) throw err
+      await sleep(delayMs * i)
+    }
+  }
 }
 
 function loginUrl (suffix, { clientId, userCode, schema }) {
@@ -117,7 +166,7 @@ function loginUrl (suffix, { clientId, userCode, schema }) {
  */
 async function startQrLogin ({ userCode, clientId = DEFAULT_CLIENT_ID, schema = DEFAULT_SCHEMA, fetch = globalThis.fetch }) {
   if (!userCode || typeof userCode !== 'string') throw new Error('Enter the user code from the app (Me → Settings → Account and Security → User Code)')
-  const json = await fetchJson(fetch, loginUrl('', { clientId, userCode: userCode.trim(), schema }), { method: 'POST' })
+  const json = await withRetry(() => fetchJson(fetch, loginUrl('', { clientId, userCode: userCode.trim(), schema }), { method: 'POST' }, 'requesting the QR code'), { attempts: 2 })
   if (!json.success || !json.result?.qrcode) throw new TuyaCloudError(json.code, json.msg)
   return { token: json.result.qrcode, qrContent: QR_PREFIX + json.result.qrcode }
 }
@@ -127,7 +176,14 @@ async function startQrLogin ({ userCode, clientId = DEFAULT_CLIENT_ID, schema = 
  * @returns {Promise<{ done: false } | { done: true, session }>}
  */
 async function pollQrLogin ({ token, userCode, clientId = DEFAULT_CLIENT_ID, fetch = globalThis.fetch }) {
-  const json = await fetchJson(fetch, loginUrl(`/${encodeURIComponent(token)}`, { clientId, userCode: userCode.trim() }), { method: 'GET' })
+  let json
+  try {
+    json = await fetchJson(fetch, loginUrl(`/${encodeURIComponent(token)}`, { clientId, userCode: userCode.trim() }), { method: 'GET' }, 'checking the login')
+  } catch (err) {
+    // a failed check doesn't end the login: report it and let the caller poll again
+    if (isTransient(err)) return { done: false, warning: err.message }
+    throw err
+  }
   if (json.success && json.result?.access_token) {
     const r = json.result
     let endpoint = String(r.endpoint || '')
@@ -150,16 +206,23 @@ async function pollQrLogin ({ token, userCode, clientId = DEFAULT_CLIENT_ID, fet
 }
 
 /** Signed, encrypted request against the session's endpoint. */
-async function request (session, method, path, { params, body, fetch = globalThis.fetch } = {}) {
-  const signed = signRequest({ clientId: session.clientId, accessToken: session.accessToken, refreshToken: session.refreshToken, params, body })
-  const url = new URL(path, session.endpoint)
-  if (signed.query) url.searchParams.set('encdata', signed.query)
-  const headers = { ...signed.headers }
-  if (signed.body) headers['Content-Type'] = 'application/json'
-  const json = await fetchJson(fetch, url.href, { method, headers, body: signed.body })
-  if (!json.success) throw new TuyaCloudError(json.code, json.msg)
-  if (typeof json.result === 'string' && json.result) return decryptPayload(json.result, signed.encryptionKey)
-  return json.result
+async function request (session, method, path, { params, body, fetch = globalThis.fetch, step = path, attempts = 3 } = {}) {
+  return withRetry(async () => {
+    // signed anew on every attempt: each request needs a fresh request id
+    const signed = signRequest({ clientId: session.clientId, accessToken: session.accessToken, refreshToken: session.refreshToken, params, body })
+    const url = new URL(path, session.endpoint)
+    if (signed.query) url.searchParams.set('encdata', signed.query)
+    const headers = { ...signed.headers }
+    if (signed.body) headers['Content-Type'] = 'application/json'
+    const json = await fetchJson(fetch, url.href, { method, headers, body: signed.body }, step)
+    if (!json.success) {
+      const e = new TuyaCloudError(json.code, json.msg)
+      e.message = `${step}: ${e.message}`
+      throw e
+    }
+    if (typeof json.result === 'string' && json.result) return decryptPayload(json.result, signed.encryptionKey)
+    return json.result
+  }, { attempts })
 }
 
 /**
@@ -168,11 +231,11 @@ async function request (session, method, path, { params, body, fetch = globalThi
  */
 async function listDevices (session, { fetch = globalThis.fetch, keepSession = false } = {}) {
   try {
-    const homes = await request(session, 'GET', '/v1.0/m/life/users/homes', { fetch })
+    const homes = await request(session, 'GET', '/v1.0/m/life/users/homes', { fetch, step: 'listing homes' })
     const devices = []
     for (const home of Array.isArray(homes) ? homes : []) {
       const homeId = String(home.ownerId)
-      const list = await request(session, 'GET', '/v1.0/m/life/ha/home/devices', { params: { homeId }, fetch })
+      const list = await request(session, 'GET', '/v1.0/m/life/ha/home/devices', { params: { homeId }, fetch, step: `listing the devices of ${home.name || 'a home'}` })
       for (const d of Array.isArray(list) ? list : []) {
         devices.push({
           id: d.id,
@@ -193,7 +256,7 @@ async function listDevices (session, { fetch = globalThis.fetch, keepSession = f
     for (const dev of devices) {
       if (!dev.localKey) continue
       try {
-        const status = await request(session, 'GET', `/v1.0/m/life/devices/${encodeURIComponent(dev.id)}/status`, { fetch })
+        const status = await request(session, 'GET', `/v1.0/m/life/devices/${encodeURIComponent(dev.id)}/status`, { fetch, step: 'reading data points', attempts: 1 })
         const rel = Array.isArray(status?.dpStatusRelationDTOS) ? status.dpStatusRelationDTOS : []
         dev.dpIds = [...new Set(rel.map(r => String(r.dpId)).filter(id => /^\d+$/.test(id)))].sort((a, b) => a - b)
       } catch (e) {
@@ -209,7 +272,9 @@ async function listDevices (session, { fetch = globalThis.fetch, keepSession = f
 async function logout (session, { fetch = globalThis.fetch } = {}) {
   await request(session, 'POST', '/v1.0/m/token/terminal/expire', {
     body: { accessToken: session.accessToken, terminalId: session.terminalId },
-    fetch
+    fetch,
+    step: 'logging out',
+    attempts: 1
   })
 }
 
@@ -224,6 +289,7 @@ module.exports = {
   logout,
   request,
   // for tests
+  describeNetworkError,
   deriveKeys,
   encryptPayload,
   decryptPayload,

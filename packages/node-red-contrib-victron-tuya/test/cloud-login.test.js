@@ -79,3 +79,79 @@ describe('QR login against a fake cloud', () => {
     await expect(cloud.startQrLogin({ userCode: 'abc123', clientId: 'other', fetch })).rejects.toThrow(/sign invalid/)
   })
 })
+
+describe('network problems', () => {
+  let fake
+  const realFetch = globalThis.fetch
+  // like Node's fetch: TypeError('fetch failed') with the real reason in .cause
+  const fetchFailed = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) })
+  let failures // path substring → remaining failures
+  const flaky = async (url, init) => {
+    const u = String(url).replace(cloud.LOGIN_ORIGIN, fake.origin)
+    for (const [part, left] of Object.entries(failures)) {
+      if (u.includes(part) && left > 0) {
+        failures[part]--
+        throw fetchFailed()
+      }
+    }
+    return realFetch(u, init)
+  }
+
+  beforeEach(async () => {
+    failures = {}
+    fake = await createFakeCloud({
+      devicesByHome: { 111: [{ id: 'dev1', name: 'Galley table', local_key: 'k'.repeat(16), category: 'xdd' }] }
+    }).listen()
+    fake.specs = { dev1: [20, 51] }
+  })
+  afterEach(() => fake.close())
+
+  async function login () {
+    const start = await cloud.startQrLogin({ userCode: 'abc123', fetch: flaky })
+    fake.scanned = true
+    return start
+  }
+
+  test('errors name the step and the real cause', async () => {
+    expect(cloud.describeNetworkError(fetchFailed())).toBe('ECONNRESET socket hang up')
+    expect(cloud.describeNetworkError(Object.assign(new Error('x'), { name: 'TimeoutError' }))).toBe('timed out')
+    failures = { '/qrcode/tokens': 5 }
+    await expect(cloud.startQrLogin({ userCode: 'abc123', fetch: flaky })).rejects.toThrow(/^requesting the QR code \(apigw\.iotbing\.com\): ECONNRESET socket hang up$/)
+  })
+
+  test('a network error while waiting for the scan is not fatal', async () => {
+    const start = await login()
+    failures = { [`/qrcode/tokens/${start.token}`]: 1 }
+    const r = await cloud.pollQrLogin({ token: start.token, userCode: 'abc123', fetch: flaky })
+    expect(r).toEqual({ done: false, warning: expect.stringMatching(/checking the login.*ECONNRESET/) })
+    expect((await cloud.pollQrLogin({ token: start.token, userCode: 'abc123', fetch: flaky })).done).toBe(true)
+  })
+
+  test('signed requests are retried', async () => {
+    const start = await login()
+    const { session } = await cloud.pollQrLogin({ token: start.token, userCode: 'abc123', fetch: flaky })
+    failures = { '/users/homes': 1, '/home/devices': 2 }
+    const devices = await cloud.listDevices(session, { fetch: flaky })
+    expect(devices.map(d => d.id)).toEqual(['dev1'])
+    expect(fake.badSigns).toBe(0)
+  }, 15000)
+
+  test('LoginFlow keeps the session when listing fails, and a retry needs no new scan', async () => {
+    const { LoginFlow } = require('../lib/login-flow')
+    const flow = new LoginFlow({ fetch: flaky })
+    const start = await login()
+    failures = { '/users/homes': 3 } // all attempts of the first listing fail
+    const err = await flow.poll({ token: start.token, userCode: 'abc123' }).catch(e => e)
+    expect(err.retryable).toBe(true)
+    expect(err.message).toMatch(/Logged in, but listing homes.*ECONNRESET.*Retry/)
+    const exchanges = fake.requests.filter(r => r.path.startsWith('/v1.0/m/life/home-assistant/qrcode/tokens/')).length
+
+    const r = await flow.poll({ token: start.token, userCode: 'abc123' })
+    expect(r).toEqual({ done: true, devices: [expect.objectContaining({ id: 'dev1', dpIds: ['20', '51'] })] })
+    // the token was not exchanged again
+    expect(fake.requests.filter(r => r.path.startsWith('/v1.0/m/life/home-assistant/qrcode/tokens/')).length).toBe(exchanges)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(fake.loggedOut).toBe(true)
+    expect(flow.sessions.size).toBe(0)
+  }, 15000)
+})

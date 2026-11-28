@@ -93,6 +93,7 @@
           const clientId = $('#victron-tuya-clientid').val().trim() || HA_CLIENT_ID
           const schema = $('#victron-tuya-schema').val().trim() || HA_SCHEMA
           $('#victron-tuya-qr').empty()
+          $('#victron-tuya-qr-retry').hide()
           $('#victron-tuya-devices').hide().empty()
           qrStatus('Requesting QR code…')
           post('victron-tuya/qr/start', { userCode, clientId, schema })
@@ -115,16 +116,30 @@
             }
             post('victron-tuya/qr/poll', { token: qr.token, userCode: qr.userCode, clientId: qr.clientId })
               .done(function (r) {
-                if (!r.done) return poll()
+                if (!r.done) {
+                  if (r.warning) qrStatus('Waiting for the scan… (network problem, retrying: ' + r.warning + ')')
+                  return poll()
+                }
                 $('#victron-tuya-qr').empty()
+                $('#victron-tuya-qr-retry').hide()
                 showDevices(r.devices)
               })
               .fail(function (xhr) {
                 qrStatus(errText(xhr))
                 $('#victron-tuya-qr').empty()
+                // logged in but listing failed: the session is kept, retry without a new scan
+                $('#victron-tuya-qr-retry').toggle(!!(xhr.responseJSON && xhr.responseJSON.retryable))
               })
           }, 2000)
         }
+
+        $('#victron-tuya-qr-retry').on('click', function () {
+          if (!qr) return
+          $(this).hide()
+          qrStatus('Retrying…')
+          qr.started = Date.now()
+          poll()
+        })
 
         function showDevices (devices) {
           const usable = devices.filter(function (d) { return d.localKey })
@@ -234,6 +249,7 @@
     <div style="display: inline-block; width: 70%">
       <div id="victron-tuya-qr"></div>
       <div id="victron-tuya-qr-status" style="font-size: 0.9em; opacity: 0.8"></div>
+      <button type="button" id="victron-tuya-qr-retry" class="red-ui-button" style="display: none; margin-top: 4px"><i class="fa fa-refresh"></i> Retry</button>
       <select id="victron-tuya-devices" style="display: none; width: 100%; margin-top: 6px"></select>
     </div>
   </div>

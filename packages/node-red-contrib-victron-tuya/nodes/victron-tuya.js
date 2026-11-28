@@ -11,6 +11,7 @@ const { TuyaVenusBridge } = require('../lib/bridge')
 const { getProfile, detectProfile, listProfiles, allSignatureDps } = require('../lib/profiles')
 const { discover } = require('../lib/discover')
 const cloud = require('../lib/cloud-login')
+const { LoginFlow } = require('../lib/login-flow')
 
 const PASSWORD_PLACEHOLDER = '__PWRD__'
 
@@ -111,7 +112,8 @@ module.exports = function (RED) {
   // ---- editor helpers -------------------------------------------------------------
   // These can return local keys, so they need write permission.
   const perm = RED.auth.needsPermission('victron-tuya.write')
-  const fail = (res, err, status = 400) => res.status(status).json({ error: err.message || String(err), code: err.code })
+  const fail = (res, err, status = 400) => res.status(status).json({ error: err.message || String(err), code: err.code, retryable: !!err.retryable })
+  const loginFlow = new LoginFlow()
 
   RED.httpAdmin.get('/victron-tuya/profiles', perm, (req, res) => res.json(listProfiles()))
 
@@ -133,10 +135,8 @@ module.exports = function (RED) {
   RED.httpAdmin.post('/victron-tuya/qr/poll', perm, async (req, res) => {
     try {
       const { token, userCode, clientId } = req.body || {}
-      const r = await cloud.pollQrLogin({ token, userCode, clientId: clientId || cloud.DEFAULT_CLIENT_ID })
-      if (!r.done) return res.json({ done: false })
-      const devices = await cloud.listDevices(r.session) // logs the session out afterwards
-      res.json({ done: true, devices })
+      // logs the session out after listing; keeps it briefly if listing fails, for a retry
+      res.json(await loginFlow.poll({ token, userCode, clientId: clientId || cloud.DEFAULT_CLIENT_ID }))
     } catch (err) {
       fail(res, err, 502)
     }
