@@ -90,6 +90,36 @@ describe('dual-rgb-white-51', () => {
     expect(dual.statusText(n)).toBe('White 5% 2200K')
   })
 
+  test('per-part input (msg.topic rgb / white) changes only that part', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: dual.encode51({ mode: 6, hue: 10, sat: 1000, rgbBri: 800, whiteBri: 200, temp: 0 }) }, ctx, cfg)
+    let mix = dual.decode51(dual.fromInput(true, ctx, cfg, 'white')['51'])
+    expect(mix).toMatchObject({ mode: 7, hue: 10, rgbBri: 800, whiteBri: 200 })
+    mix = dual.decode51(dual.fromInput('toggle', ctx, cfg, 'rgb')['51'])
+    expect(mix.mode).toBe(5)
+    mix = dual.decode51(dual.fromInput(40, ctx, cfg, 'white')['51'])
+    expect(mix).toMatchObject({ mode: 5, whiteBri: 400 })
+    mix = dual.decode51(dual.fromInput(1, ctx, cfg, 'rgb')['51']) // 0/1 (e.g. a load state) = on/off, not 1%
+    expect(mix).toMatchObject({ mode: 7, rgbBri: 800 })
+    let dps = dual.fromInput(0, ctx, cfg, 'white')
+    expect(dual.decode51(dps['51']).mode).toBe(6)
+    mix = dual.decode51(dual.fromInput({ color: '#0000ff', brightness: 50 }, ctx, cfg, 'rgb')['51'])
+    expect(mix).toMatchObject({ mode: 6, hue: 240, rgbBri: 500 })
+    dps = dual.fromInput(false, ctx, cfg, 'rgb')
+    expect(dps['20']).toBe(false)
+    expect(() => dual.fromInput('bright', ctx, cfg, 'white')).toThrow(/topic "white"/)
+  })
+
+  test('split output payloads are valid per-part input and change nothing', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: dual.encode51({ mode: 7, hue: 240, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 1000 }) }, ctx, cfg)
+    const before = dual.encode51(ctx.mix)
+    for (const { part, payload } of dual.splitOutputs(dual.normalised(ctx, cfg))) {
+      expect(dual.fromInput(payload, ctx, cfg, part)['51']).toBe(before)
+    }
+    expect(dual.splitOutputs(dual.normalised(ctx, cfg)).map(o => o.part)).toEqual(['rgb', 'white'])
+  })
+
   test('until DP 51 is seen only "off" is reported', () => {
     const ctx = dual.createContext()
     expect(dual.toVenus({ 20: true, 22: 300 }, ctx, cfg)).toEqual({})

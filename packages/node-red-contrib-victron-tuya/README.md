@@ -67,7 +67,31 @@ The editor's **Test** button reuses the deployed node's connection.
 | `{ on, brightness, kelvin, color: "#rrggbb", mode: "white" \| "colour" }` | standard profile |
 | `{ dps: { "20": true } }` | send raw Tuya data points |
 
+### RGB + white lights: one part at a time
+
+Set `msg.topic` to `rgb` or `white` (changeable in the node) and the payload controls only that part:
+
+| `msg.topic` | `msg.payload` | Effect |
+|---|---|---|
+| `rgb` / `white` | `true` / `false` / `1` / `0` / `"toggle"` | switch just that part |
+| `rgb` / `white` | `2`–`100` | that part's brightness, and switch it on (`0` switches it off) |
+| `rgb` | `{ on, hue, saturation, brightness, color }` | RGB part |
+| `white` | `{ on, brightness, kelvin }` | white part |
+
+A message without a matching topic controls the whole light, as above.
+
 ## Output
+
+RGB + white lights have **two outputs**, RGB and white. Each sends its part's state only when that part changes:
+
+```js
+msg.topic   = 'rgb'          // or 'white': the part, so the message works as input to a light
+msg.payload = { on, hue, saturation, brightness, color }   // white: { on, brightness, kelvin }
+msg.light   = 'Galley table'
+```
+
+After upgrading from 0.1.2 or earlier, open the node and click **Done** to get the two outputs. Until then it
+keeps one combined output. Other profiles have one output:
 
 ```js
 msg.payload = { ... }        // the light's state, in the same shape as the input

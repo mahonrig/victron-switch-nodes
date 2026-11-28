@@ -69,6 +69,22 @@ function effective (ctx) {
   return { rgbOn: mode === MODE.RGB || mode === MODE.BOTH, whiteOn: mode === MODE.WHITE || mode === MODE.BOTH }
 }
 
+/**
+ * Per-part input → that part's object. true/false/'toggle' and 0/1 (e.g. a Victron load
+ * state) switch the part; other numbers set its brightness (2-100) and switch it on.
+ */
+function partPayload (payload, part) {
+  const on = u.parseOnValue(payload)
+  if (on !== undefined) return { on }
+  if (typeof payload === 'number' && Number.isFinite(payload)) {
+    return payload <= 0 ? { on: false } : { on: true, brightness: u.clamp(payload, 1, 100) }
+  }
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) return payload
+  throw new Error(part === 'rgb'
+    ? 'For topic "rgb" send true/false/"toggle", a brightness 0-100, or { on, hue, saturation, brightness, color }'
+    : 'For topic "white" send true/false/"toggle", a brightness 0-100, or { on, brightness, kelvin }')
+}
+
 function command (ctx, rgbOn, whiteOn) {
   const mode = modeFor(rgbOn, whiteOn)
   ctx.mix = { ...ctx.mix, mode }
@@ -166,7 +182,15 @@ module.exports = {
    * Node input → DPs. Accepts true/false/'toggle' (both parts), or
    * { rgb: { on, hue, saturation, brightness, color }, white: { on, brightness, kelvin } }.
    */
-  fromInput (payload, ctx, config) {
+  /** Parts that can be addressed on their own (msg.topic on the node's input, one output each). */
+  parts: ['rgb', 'white'],
+
+  /**
+   * Node input → DPs. With `part` ('rgb' | 'white') the payload controls that part only:
+   * true/false/'toggle', a brightness number (0 = off), or the part's object.
+   */
+  fromInput (payload, ctx, config, part) {
+    if (part === 'rgb' || part === 'white') return this.fromInput({ [part]: partPayload(payload, part) }, ctx, config)
     let { rgbOn, whiteOn } = effective(ctx)
     const simple = u.parseOnValue(payload)
     if (simple !== undefined) {
@@ -206,6 +230,16 @@ module.exports = {
   },
 
   /** Output message payload. */
+  /** Whether the state is real rather than defaults/seeded: DP 51 seen, or switched off (certain). */
+  isKnown (ctx) {
+    return ctx.mixKnown || !ctx.on
+  },
+
+  /** One output message payload per part; each is valid per-part input. */
+  splitOutputs (norm) {
+    return [{ part: 'rgb', payload: norm.rgb }, { part: 'white', payload: norm.white }]
+  },
+
   normalised (ctx, config) {
     const { rgbOn, whiteOn } = effective(ctx)
     const [minK, maxK] = u.kelvinRange(config)

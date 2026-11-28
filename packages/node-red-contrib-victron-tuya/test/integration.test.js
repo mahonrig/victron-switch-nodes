@@ -143,6 +143,19 @@ describe('dual RGB + white light (protocol 3.5)', () => {
     expect(() => bridge.handleInput('maybe')).toThrow()
   })
 
+  test('per-part input controls one part only', async () => {
+    await setup({ dps: { 20: true, 51: dual.encode51({ mode: 6, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 50, temp: 0 }) } })
+    bridge.handleInput(40, 'white')
+    await waitFor(() => mixOf().whiteBri === 400)
+    expect(mixOf()).toMatchObject({ mode: 7, hue: 120, rgbBri: 500 })
+    await waitFor(() => device.get('output_2', 'State') === 1)
+    bridge.handleInput(false, 'rgb')
+    await waitFor(() => mixOf().mode === 5)
+    expect(fake.dps['20']).toBe(true)
+    await waitFor(() => device.get('output_1', 'State') === 0)
+    expect(device.get('output_2', 'State')).toBe(1)
+  })
+
   test('device drop marks a fault and recovers', async () => {
     await setup({ dps: initial })
     fake.dropClients()
@@ -176,6 +189,10 @@ describe('light that leaves DP 51 out of its query reply (like the real galley l
     expect(device.get('output_1', 'LightControls')).toEqual([120, 100, 50, 0, 0])
     expect(device.get('output_2', 'State')).toBe(1)
     expect(device.get('output_2', 'LightControls')).toEqual([0, 0, 30, 0, 6500])
+    await sleep(200)
+    // the output only ever reported the real state, never placeholder values
+    expect(outputs.length).toBe(1)
+    expect(outputs[0].payload).toMatchObject({ rgb: { on: true, hue: 120, brightness: 50 }, white: { on: true, brightness: 30 } })
   })
 
   test('without DP 51, persisted GX values are kept and a white change keeps the RGB part', async () => {

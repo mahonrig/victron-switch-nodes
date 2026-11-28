@@ -79,15 +79,39 @@ module.exports = function (RED) {
       updateStatus()
     })
     bridge.on('warning', msg => node.warn(msg))
+    // RGB + white: msg.topic picks the part on the input, and each part has its own output
+    const partTopics = {}
+    if (Array.isArray(profile.parts)) {
+      for (const part of profile.parts) {
+        partTopics[part] = String(config[`${part}Topic`] || part).trim()
+      }
+    }
+    const partFor = (topic) => {
+      if (typeof topic !== 'string') return undefined
+      const t = topic.trim().toLowerCase()
+      return Object.keys(partTopics).find(part => partTopics[part].toLowerCase() === t)
+    }
+    const splitOutputs = typeof profile.splitOutputs === 'function' && Number(config.outputs) === 2
+    const lastPartJson = {}
+
     bridge.on('state', (payload, dps, source) => {
       stateText = profile.statusText(payload)
       updateStatus()
-      node.send({ topic: name, payload, dps, source })
+      if (!splitOutputs) return node.send({ topic: name, payload, dps, source })
+      let any = false
+      const msgs = profile.splitOutputs(payload).map(({ part, payload: partPayload }) => {
+        const json = JSON.stringify(partPayload)
+        if (lastPartJson[part] === json) return null
+        lastPartJson[part] = json
+        any = true
+        return { topic: partTopics[part], payload: partPayload, light: name, dps, source }
+      })
+      if (any) node.send(msgs)
     })
 
     node.on('input', (msg, send, done) => {
       try {
-        bridge.handleInput(msg.payload)
+        bridge.handleInput(msg.payload, partFor(msg.topic))
         done()
       } catch (err) {
         done(err)

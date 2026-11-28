@@ -27,7 +27,10 @@
         output1Name: { value: '' },
         output2Name: { value: '' },
         kelvinMin: { value: 2200, validate: RED.validators.number() },
-        kelvinMax: { value: 6500, validate: RED.validators.number() }
+        kelvinMax: { value: 6500, validate: RED.validators.number() },
+        rgbTopic: { value: 'rgb' },
+        whiteTopic: { value: 'white' },
+        outputs: { value: 1 }
       },
       credentials: {
         localKey: { type: 'password' }
@@ -36,7 +39,10 @@
       outputs: 1,
       icon: 'font-awesome/fa-lightbulb-o',
       paletteLabel: 'Tuya light',
-      outputLabels: ['light state'],
+      outputLabels: function (i) {
+        if (this.profile === 'dual-rgb-white-51') return ['RGB', 'white'][i]
+        return 'light state'
+      },
       label: function () {
         return this.name || 'Tuya light'
       },
@@ -56,6 +62,7 @@
           const id = $('#node-input-profile').val()
           const p = profiles.find(function (x) { return x.id === id })
           $('.victron-tuya-dpids-row').toggle(id === 'standard-light')
+          $('.victron-tuya-topics-row').toggle(id === 'dual-rgb-white-51')
           if (p && id !== 'standard-light') $('#node-input-dpIds').val(p.signatureDps.join(','))
           const ph = PLACEHOLDERS[id] || ['', '']
           $('#node-input-output1Name').attr('placeholder', ph[0])
@@ -209,7 +216,11 @@
 
         this._stopPolling = stopPolling
       },
-      oneditsave: function () { if (this._stopPolling) this._stopPolling() },
+      oneditsave: function () {
+        if (this._stopPolling) this._stopPolling()
+        // RGB + white lights get one output per part
+        $('#node-input-outputs').val($('#node-input-profile').val() === 'dual-rgb-white-51' ? 2 : 1)
+      },
       oneditcancel: function () { if (this._stopPolling) this._stopPolling() }
     })
   })()
@@ -285,6 +296,7 @@
     <span id="victron-tuya-test-result" style="display: inline-block; width: 70%; font-size: 0.9em; opacity: 0.8; word-break: break-all"></span>
   </div>
   <input type="hidden" id="node-input-category">
+  <input type="hidden" id="node-input-outputs">
 
   <h4>On the GX</h4>
   <div class="form-row">
@@ -307,6 +319,12 @@
     <label for="node-input-kelvinMin"><i class="fa fa-thermometer-half"></i> White range</label>
     <input type="text" id="node-input-kelvinMin" style="width: 70px"> –
     <input type="text" id="node-input-kelvinMax" style="width: 70px"> K
+  </div>
+  <div class="form-row victron-tuya-topics-row">
+    <label for="node-input-rgbTopic"><i class="fa fa-random"></i> Topics</label>
+    <input type="text" id="node-input-rgbTopic" placeholder="rgb" style="width: 90px">
+    <input type="text" id="node-input-whiteTopic" placeholder="white" style="width: 90px">
+    <span style="font-size: 0.85em; opacity: 0.8">msg.topic for the RGB / white part</span>
   </div>
   <div class="form-row">
     <label for="node-input-group"><i class="fa fa-object-group"></i> Group</label>
@@ -364,9 +382,19 @@
     </dd>
   </dl>
 
+  <h3>RGB + white lights: one part at a time</h3>
+  <p>Set <code>msg.topic</code> to <code>"rgb"</code> or <code>"white"</code> (changeable under <i>Topics</i>) and the payload
+    controls only that part: <code>true</code>/<code>false</code>/<code>1</code>/<code>0</code>/<code>"toggle"</code>, a brightness
+    <code>2</code>-<code>100</code> (switches the part on; <code>0</code> switches it off), or the part's object
+    (<code>{ on, hue, saturation, brightness, color }</code> / <code>{ on, brightness, kelvin }</code>).
+    Without a matching topic the payload controls the whole light, as above.</p>
+  <p>These lights have two outputs: <b>RGB</b> and <b>white</b>. Each sends its part's state when it changes, with
+    <code>msg.topic</code> set to the part, so it can be wired straight back into a light's input.</p>
+
   <h3>Outputs</h3>
   <dl class="message-properties">
-    <dt>payload <span class="property-type">object</span></dt><dd>The light's state, as above.</dd>
+    <dt>payload <span class="property-type">object</span></dt><dd>The light's state, as above (per part for RGB + white lights).</dd>
+    <dt>light <span class="property-type">string</span></dt><dd>The node's name (RGB + white outputs).</dd>
     <dt>dps <span class="property-type">object</span></dt><dd>Raw Tuya data points.</dd>
     <dt>source <span class="property-type">string</span></dt><dd><code>"device"</code> (app, remote, wall switch), <code>"venus"</code> or <code>"input"</code>.</dd>
   </dl>

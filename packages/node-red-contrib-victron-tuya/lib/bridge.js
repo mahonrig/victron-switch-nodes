@@ -120,6 +120,8 @@ class TuyaVenusBridge extends EventEmitter {
   }
 
   _emitOutput () {
+    // don't report guessed values (e.g. before the dual light's DP 51 has arrived)
+    if (typeof this.profile.isKnown === 'function' && !this.profile.isKnown(this.ctx)) return
     const payload = this.profile.normalised(this.ctx, this.config)
     const json = JSON.stringify(payload)
     if (json === this.lastOutput) return
@@ -143,12 +145,12 @@ class TuyaVenusBridge extends EventEmitter {
   }
 
   /** Node input: profile-specific payload, or { dps: { '20': true, ... } } sent as-is. Throws on bad input. */
-  handleInput (payload) {
+  handleInput (payload, part) {
     if (payload && typeof payload === 'object' && payload.dps && typeof payload.dps === 'object') {
       this._send(payload.dps, 'input')
       return
     }
-    this._send(this.profile.fromInput(payload, this.ctx, this.config), 'input')
+    this._send(this.profile.fromInput(payload, this.ctx, this.config, part), 'input')
   }
 
   _send (dps, source) {
