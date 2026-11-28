@@ -76,9 +76,13 @@ module.exports = {
   formatColour,
   layout,
 
+  signatureDps: [DP.SWITCH, DP.MODE, DP.BRIGHT, DP.TEMP, DP.COLOUR],
+
   detect (category, dpIds) {
     const ids = (dpIds || []).map(String)
     if (!ids.includes(DP.SWITCH) || !(ids.includes(DP.BRIGHT) || ids.includes(DP.COLOUR))) return 0
+    // DP 51 means the RGB + white mix light: its DP 20-24 alone can't drive both parts
+    if (ids.includes('51')) return 0
     return 4 + (ids.includes(DP.MODE) ? 2 : 0) + (category === 'dj' ? 2 : 0)
   },
 

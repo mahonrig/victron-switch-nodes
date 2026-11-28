@@ -44,13 +44,36 @@
         const node = this
         let pollTimer = null
         let qr = null
+        let profiles = []
+        let specDpIds = [] // the product's DP list from the cloud (QR login), if known
 
-        // profiles
-        $.getJSON('victron-tuya/profiles').done(function (profiles) {
+        // profiles; the data-point list only matters for the standard profile
+        const PLACEHOLDERS = {
+          'dual-rgb-white-51': ["Default: '<name> RGB'", "Default: '<name> white'"],
+          'standard-light': ["Default: '<name> colour' (or '<name>' if white only)", "Default: '<name> white'"]
+        }
+        function profileChanged () {
+          const id = $('#node-input-profile').val()
+          const p = profiles.find(function (x) { return x.id === id })
+          $('.victron-tuya-dpids-row').toggle(id === 'standard-light')
+          if (p && id !== 'standard-light') $('#node-input-dpIds').val(p.signatureDps.join(','))
+          const ph = PLACEHOLDERS[id] || ['', '']
+          $('#node-input-output1Name').attr('placeholder', ph[0])
+          $('#node-input-output2Name').attr('placeholder', ph[1])
+        }
+        $('#node-input-profile').on('change', profileChanged)
+        $.getJSON('victron-tuya/profiles').done(function (list) {
+          profiles = list
           const $p = $('#node-input-profile').empty()
           profiles.forEach(function (p) { $p.append($('<option>').val(p.id).text(p.label)) })
           $p.val(node.profile)
+          profileChanged()
         })
+        function applySuggestion (r) {
+          $('#node-input-dpIds').val(r.dpIds.join(','))
+          if (r.profile) $('#node-input-profile').val(r.profile)
+          profileChanged()
+        }
 
         // ---- Smart Life QR login --------------------------------------------------
         function stopPolling () {
@@ -120,6 +143,10 @@
             $('#node-input-localKey').val(d.localKey)
             $('#node-input-category').val(d.category || '')
             if (!$('#node-input-name').val()) $('#node-input-name').val(d.name)
+            specDpIds = d.dpIds || []
+            if (specDpIds.length) {
+              post('victron-tuya/detect', { category: d.category, dpIds: specDpIds }).done(applySuggestion)
+            }
             qrStatus(`Selected ${d.name}. Now find its IP on the LAN (or enter it) and press Test.`)
           })
         }
@@ -152,13 +179,16 @@
             ip: $('#node-input-ip').val().trim(),
             port: $('#node-input-port').val(),
             version: $('#node-input-version').val(),
-            category: $('#node-input-category').val()
+            category: $('#node-input-category').val(),
+            specDpIds
           }).done(function (r) {
-            $('#node-input-dpIds').val(Object.keys(r.dps).join(','))
-            if (r.profile) $('#node-input-profile').val(r.profile)
+            applySuggestion(r)
+            $('#node-input-version').val(r.version)
+            const fromCloud = r.specDpIds.filter(function (k) { return !r.liveDpIds.includes(k) })
             $r.text(`OK, protocol ${r.version}${r.fromRunningNode ? ' (from the deployed node)' : ''}. ` +
-              `Data points: ${JSON.stringify(r.dps)}. ` +
-              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile yet.'))
+              `Data points from the light: ${JSON.stringify(r.dps)}` +
+              (fromCloud.length ? `; also defined for this product: ${fromCloud.join(', ')}` : '') + '. ' +
+              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile; pick one.'))
           }).fail(function (xhr) { $r.text(errText(xhr)) })
         })
 
@@ -245,7 +275,7 @@
     <label for="node-input-profile"><i class="fa fa-sliders"></i> Profile</label>
     <select id="node-input-profile" style="width: 70%"></select>
   </div>
-  <div class="form-row">
+  <div class="form-row victron-tuya-dpids-row">
     <label for="node-input-dpIds"><i class="fa fa-list-ol"></i> Data points</label>
     <input type="text" id="node-input-dpIds" placeholder="filled in by Test, e.g. 20,21,22,23,24">
   </div>

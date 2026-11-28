@@ -183,8 +183,21 @@ async function listDevices (session, { fetch = globalThis.fetch, keepSession = f
           productName: d.product_name,
           online: d.online,
           sub: !!d.sub,
-          homeName: home.name
+          homeName: home.name,
+          dpIds: []
         })
+      }
+    }
+    // The product's full DP list: some lights leave DPs (e.g. 51) out of their local status
+    // reply, so this is the reliable input for picking a profile. Best effort per device.
+    for (const dev of devices) {
+      if (!dev.localKey) continue
+      try {
+        const status = await request(session, 'GET', `/v1.0/m/life/devices/${encodeURIComponent(dev.id)}/status`, { fetch })
+        const rel = Array.isArray(status?.dpStatusRelationDTOS) ? status.dpStatusRelationDTOS : []
+        dev.dpIds = [...new Set(rel.map(r => String(r.dpId)).filter(id => /^\d+$/.test(id)))].sort((a, b) => a - b)
+      } catch (e) {
+        // leave dpIds empty; the editor's Test still reads them from the light
       }
     }
     return devices

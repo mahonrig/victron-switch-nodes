@@ -49,6 +49,7 @@ describe('QR login against a fake cloud', () => {
   afterEach(() => fake.close())
 
   test('full flow: QR, poll until scanned, list devices, logout', async () => {
+    fake.specs = { eb0f1973b555fb4020tco2: [51, 20, 21, 22, 23, 24, 25, 26, 34] } // the hub has no spec: error is ignored
     const start = await cloud.startQrLogin({ userCode: 'abc123', fetch })
     expect(start.qrContent).toBe(`tuyaSmart--qrLogin?token=${fake.qrToken}`)
 
@@ -60,8 +61,8 @@ describe('QR login against a fake cloud', () => {
 
     const devices = await cloud.listDevices(session, { fetch })
     expect(devices).toEqual([
-      expect.objectContaining({ id: 'eb0f1973b555fb4020tco2', name: 'Galley table', localKey: 'k'.repeat(16), category: 'xdd', homeName: 'Home 1' }),
-      expect.objectContaining({ id: 'bf00hub', localKey: '', homeName: 'Home 2' })
+      expect.objectContaining({ id: 'eb0f1973b555fb4020tco2', name: 'Galley table', localKey: 'k'.repeat(16), category: 'xdd', homeName: 'Home 1', dpIds: ['20', '21', '22', '23', '24', '25', '26', '34', '51'] }),
+      expect.objectContaining({ id: 'bf00hub', localKey: '', homeName: 'Home 2', dpIds: [] })
     ])
     expect(fake.badSigns).toBe(0)
     expect(fake.loggedOut).toBe(true)

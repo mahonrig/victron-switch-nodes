@@ -21,6 +21,16 @@ function destroyDevice (dev) {
   try { if (dev.client) dev.client.destroy() } catch (e) {}
 }
 
+/** dev.refresh() for some DPs, bounded: tuyapi waits forever if the light never answers. */
+function requestRefresh (dev, ids, timeoutMs) {
+  let timer
+  return Promise.race([
+    dev.refresh({ requestedDPS: ids.map(Number) }),
+    new Promise(resolve => { timer = setTimeout(resolve, timeoutMs) })
+  ]).catch(err => debug(`refresh failed: ${err && err.message ? err.message : err}`))
+    .finally(() => clearTimeout(timer))
+}
+
 function validate ({ id, key, ip }) {
   if (!id || typeof id !== 'string') throw new Error('Device ID is required')
   if (typeof key !== 'string' || key.length !== 16) throw new Error('Local key must be 16 characters')
@@ -38,11 +48,13 @@ class TuyaClient extends EventEmitter {
     throttleMs = 100,
     minBackoffMs = 1000,
     maxBackoffMs = 30000,
-    connectTimeoutMs = 8000
+    connectTimeoutMs = 8000,
+    ensureDps = []
   }) {
     super()
     validate({ id, key, ip })
     this.connectTimeoutMs = connectTimeoutMs
+    this.ensureDps = (ensureDps || []).map(String)
     this.id = id
     this.ip = ip
     this.port = Number(port) || 6668
@@ -156,7 +168,11 @@ class TuyaClient extends EventEmitter {
         if (this._pending) this._flush()
         // full state after every (re)connect is always passed on, even if unchanged
         return dev.get({ schema: true }).then(payload => {
-          if (this._dev === dev && payload && payload.dps) this._merge(payload.dps, true)
+          if (this._dev !== dev) return
+          if (payload && payload.dps) this._merge(payload.dps, true)
+          // some lights leave DPs out of the query reply (the galley light omits 51): ask for them
+          const missing = this.ensureDps.filter(k => !(k in this.dps))
+          if (missing.length) return this.requestDps(missing)
         })
       })
       .catch((err) => {
@@ -191,6 +207,17 @@ class TuyaClient extends EventEmitter {
     }, delay)
   }
 
+  /**
+   * Ask the light to report specific DPs (DP_REFRESH, tinytuya's updatedps). The answer arrives
+   * as a normal status push. Best effort: not every light supports it.
+   */
+  requestDps (ids, timeoutMs = 3000) {
+    const dev = this._dev
+    if (!dev || !this.connected || !ids || !ids.length) return Promise.resolve()
+    debug(`requesting DPs ${ids.join(',')}`)
+    return requestRefresh(dev, ids, timeoutMs)
+  }
+
   /** Queue DPs to send. Writes within throttleMs are merged; sent once connected. */
   set (dps) {
     if (!dps || Object.keys(dps).length === 0) return
@@ -214,7 +241,11 @@ class TuyaClient extends EventEmitter {
   }
 
   /** One-off: connect, read all DPs, disconnect. Used by the editor's "Test" button. */
-  static async probe ({ id, key, ip, port = 6668, version = 'auto', TuyAPI = require('tuyapi'), timeoutMs = 8000 }) {
+  /**
+   * @param {string[]} [requestDps] DPs to ask for if the query reply leaves them out
+   * @returns {Promise<{ version, dps }>}
+   */
+  static async probe ({ id, key, ip, port = 6668, version = 'auto', TuyAPI = require('tuyapi'), timeoutMs = 8000, requestDps = [] }) {
     validate({ id, key, ip })
     const versions = version === 'auto' ? AUTO_VERSIONS : [String(version)]
     let lastErr
@@ -227,7 +258,18 @@ class TuyaClient extends EventEmitter {
           dev.connect().then(() => dev.get({ schema: true })),
           new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('timed out')), timeoutMs) })
         ])
-        if (data && data.dps) return { version: v, dps: data.dps }
+        if (data && data.dps) {
+          const dps = { ...data.dps }
+          const missing = requestDps.map(String).filter(k => !(k in dps))
+          if (missing.length) {
+            const collect = payload => { if (payload && payload.dps) Object.assign(dps, payload.dps) }
+            dev.on('data', collect)
+            dev.on('dp-refresh', collect)
+            await requestRefresh(dev, missing, 1500)
+            await new Promise(resolve => setTimeout(resolve, 300)) // the status push follows the ack
+          }
+          return { version: v, dps }
+        }
         lastErr = new Error('Device returned no data points')
       } catch (err) {
         lastErr = err

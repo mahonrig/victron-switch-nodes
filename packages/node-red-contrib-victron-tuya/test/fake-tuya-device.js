@@ -55,11 +55,17 @@ function decodeFrames (buffer, key) {
   return frames
 }
 
-function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123456789abcdef', dps = {} } = {}) {
+/**
+ * @param {object} opts
+ * @param {string[]} [opts.queryOmits] DPs left out of DP_QUERY replies (the galley light omits '51')
+ * @param {boolean} [opts.ignoreRefresh] don't answer DP_REFRESH with the requested DPs
+ */
+function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123456789abcdef', dps = {}, queryOmits = [], ignoreRefresh = false } = {}) {
   const fake = {
     id,
     dps: { ...dps },
     received: [], // CONTROL_NEW dps payloads
+    refreshRequests: [], // DP_REFRESH dpId lists
     connections: 0,
     sockets: new Set(),
     maxClients: 1 // like many real devices
@@ -105,7 +111,8 @@ function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123
           // session key = AES-GCM(localKey, iv = clientRandom[0:12]) of the xor, ciphertext only
           conn.sessionKey = gcmEncrypt(key, conn.clientRandom.subarray(0, 12), xor).ct
         } else if (f.cmd === CMD.DP_QUERY_NEW) {
-          sendJson(CMD.DP_QUERY_NEW, { dps: fake.dps }, f.seq)
+          const reply = Object.fromEntries(Object.entries(fake.dps).filter(([k]) => !queryOmits.includes(k)))
+          sendJson(CMD.DP_QUERY_NEW, { dps: reply }, f.seq)
         } else if (f.cmd === CMD.HEART_BEAT) {
           send(CMD.HEART_BEAT, Buffer.alloc(0), f.seq)
         } else if (f.cmd === CMD.CONTROL_NEW) {
@@ -117,7 +124,12 @@ function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123
           if (fake.onControl) fake.onControl(set)
           conn.pushStatus(set)
         } else if (f.cmd === CMD.DP_REFRESH) {
+          let ids = []
+          try { ids = (JSON.parse(f.plain.toString()).dpId || []).map(String) } catch (e) {}
+          fake.refreshRequests.push(ids)
           send(CMD.DP_REFRESH, Buffer.alloc(0), f.seq)
+          const requested = Object.fromEntries(Object.entries(fake.dps).filter(([k]) => ids.includes(k)))
+          if (!ignoreRefresh && Object.keys(requested).length) conn.pushStatus(requested)
         }
       }
     })

@@ -29,7 +29,12 @@ function detectProfile (category, dps) {
 }
 
 function listProfiles () {
-  return profiles.map(p => ({ id: p.id, label: p.label }))
+  return profiles.map(p => ({ id: p.id, label: p.label, signatureDps: p.signatureDps }))
 }
 
-module.exports = { getProfile, detectProfile, listProfiles, profiles }
+/** Union of every profile's signature DPs: what to ask a light for when identifying it. */
+function allSignatureDps () {
+  return [...new Set(profiles.flatMap(p => p.signatureDps))].sort((a, b) => a - b)
+}
+
+module.exports = { getProfile, detectProfile, listProfiles, allSignatureDps, profiles }

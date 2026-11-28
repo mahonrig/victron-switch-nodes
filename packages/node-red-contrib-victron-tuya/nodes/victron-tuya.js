@@ -8,7 +8,7 @@ const QRCode = require('qrcode-svg')
 const { createSwitchDevice } = require('victron-virtual-switch-core')
 const { TuyaClient } = require('../lib/tuya-client')
 const { TuyaVenusBridge } = require('../lib/bridge')
-const { getProfile, detectProfile, listProfiles } = require('../lib/profiles')
+const { getProfile, detectProfile, listProfiles, allSignatureDps } = require('../lib/profiles')
 const { discover } = require('../lib/discover')
 const cloud = require('../lib/cloud-login')
 
@@ -50,7 +50,7 @@ module.exports = function (RED) {
 
     let client
     try {
-      client = new TuyaClient({ id: config.deviceId, key, ip: config.ip, port: Number(config.port) || 6668, version: config.version || 'auto' })
+      client = new TuyaClient({ id: config.deviceId, key, ip: config.ip, port: Number(config.port) || 6668, version: config.version || 'auto', ensureDps: profile.signatureDps })
     } catch (err) {
       return fail(err.message)
     }
@@ -150,22 +150,44 @@ module.exports = function (RED) {
     }
   })
 
+  /**
+   * Pick a profile from the light's live DPs plus the product's DP list from the cloud
+   * (specDpIds, when the device came from the QR login).
+   */
+  function suggest (category, liveDps, specDpIds) {
+    const live = Object.keys(liveDps || {})
+    const spec = parseDpIds(specDpIds)
+    const dpIds = [...new Set([...live, ...spec])].sort((a, b) => a - b)
+    const values = { ...Object.fromEntries(dpIds.map(k => [k, undefined])), ...(liveDps || {}) }
+    const best = detectProfile(category, values)
+    return { dpIds, liveDpIds: live, specDpIds: spec, profile: best ? best.profile.id : null }
+  }
+
+  RED.httpAdmin.post('/victron-tuya/detect', perm, (req, res) => {
+    const { category, dpIds } = req.body || {}
+    res.json(suggest(category, {}, dpIds))
+  })
+
   RED.httpAdmin.post('/victron-tuya/probe', perm, async (req, res) => {
-    const { nodeId, deviceId, ip, port, version, category } = req.body || {}
+    const { nodeId, deviceId, ip, port, version, category, specDpIds } = req.body || {}
     let key = (req.body || {}).localKey
     if ((!key || key === PASSWORD_PLACEHOLDER) && nodeId) key = RED.nodes.getCredentials(nodeId)?.localKey
-    const suggest = (dps) => {
-      const best = detectProfile(category, dps)
-      return best ? best.profile.id : null
-    }
     // the light may accept only one local connection: reuse the deployed node's
     const live = running.get(deviceId)
     if (live && live.client.connected && Object.keys(live.client.dps).length) {
-      return res.json({ version: live.client.activeVersion, dps: live.client.dps, profile: suggest(live.client.dps), fromRunningNode: true })
+      return res.json({ version: live.client.activeVersion, dps: live.client.dps, ...suggest(category, live.client.dps, specDpIds), fromRunningNode: true })
     }
     try {
-      const r = await TuyaClient.probe({ id: deviceId, key, ip, port: Number(port) || 6668, version: version || 'auto', timeoutMs: 5000 })
-      res.json({ ...r, profile: suggest(r.dps) })
+      const r = await TuyaClient.probe({
+        id: deviceId,
+        key,
+        ip,
+        port: Number(port) || 6668,
+        version: version || 'auto',
+        timeoutMs: 5000,
+        requestDps: allSignatureDps() // lights may leave identifying DPs out of their status reply
+      })
+      res.json({ ...r, ...suggest(category, r.dps, specDpIds) })
     } catch (err) {
       fail(res, err, 502)
     }

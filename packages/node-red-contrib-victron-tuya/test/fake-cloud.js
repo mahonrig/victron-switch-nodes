@@ -83,6 +83,12 @@ function createFakeCloud ({ clientId = 'HA_3y9q4ak7g4ephrvke', userCode = 'abc12
       if (url.pathname === '/v1.0/m/life/ha/home/devices') {
         return reply(devicesByHome[params.homeId] || [])
       }
+      const statusMatch = /^\/v1\.0\/m\/life\/devices\/([^/]+)\/status$/.exec(url.pathname)
+      if (statusMatch) {
+        const spec = (fake.specs || {})[decodeURIComponent(statusMatch[1])]
+        if (!spec) return send({ success: false, code: 1106, msg: 'permission deny' })
+        return reply({ productKey: 'pk', dpStatusRelationDTOS: spec.map(dpId => ({ dpId, statusCode: `dp_${dpId}`, supportLocal: true })) })
+      }
       if (url.pathname === '/v1.0/m/token/terminal/expire' && req.method === 'POST') {
         fake.loggedOut = bodyObj.accessToken === tokens.access && bodyObj.terminalId === 'term1'
         return reply(true)

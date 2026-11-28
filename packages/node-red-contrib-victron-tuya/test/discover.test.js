@@ -28,6 +28,45 @@ test('decodes protocol 3.3 broadcasts (0x55AA, AES-ECB)', () => {
   expect(parseBroadcast(msg)).toMatchObject({ id: info.gwId, ip: info.ip, version: '3.3' })
 })
 
+test('ignores app requests and uses the source address when the payload has no ip', () => {
+  const { encode6699 } = require('../lib/discover')
+  expect(parseBroadcast(encode6699({ from: 'app', ip: '10.0.0.2' }))).toBeNull()
+  const { ip, ...noIp } = info
+  expect(ip).toBeDefined()
+  expect(parseBroadcast(broadcast35(noIp), { address: '10.0.0.9' })).toMatchObject({ ip: '10.0.0.9' })
+})
+
+test('discover asks 3.5 devices to identify themselves and collects their answer', async () => {
+  const dgram = require('dgram')
+  const { discover, decode6699 } = require('../lib/discover')
+  const freePort = () => new Promise(resolve => {
+    const s = dgram.createSocket('udp4')
+    s.bind(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) })
+  })
+  const listenPort = await freePort()
+  // a fake 3.5 light: answers REQ_DEVINFO requests on its "port 7000"
+  const light = dgram.createSocket('udp4')
+  const requests = []
+  light.on('message', (msg, rinfo) => {
+    const req = decode6699(msg)
+    requests.push({ cmd: msg.readUInt32BE(10), req })
+    if (req.from === 'app') light.send(broadcast35({ ...info, ip: undefined }), listenPort, '127.0.0.1')
+  })
+  await new Promise(resolve => light.bind(0, '127.0.0.1', resolve))
+
+  const res = await discover({
+    timeoutMs: 600,
+    requestIntervalMs: 200,
+    ports: [listenPort],
+    requestPort: light.address().port,
+    interfaces: [{ address: '127.0.0.1', broadcast: '127.0.0.1' }]
+  })
+  light.close()
+  expect(requests[0]).toEqual({ cmd: 0x25, req: { from: 'app', ip: '127.0.0.1' } })
+  expect(res.errors).toEqual([])
+  expect(res.devices).toEqual([{ id: info.gwId, ip: '127.0.0.1', version: '3.5', productKey: 'e1n24gd0' }])
+})
+
 test('ignores garbage', () => {
   expect(parseBroadcast(Buffer.from('hello world, this is not tuya'))).toBeNull()
   expect(parseBroadcast(Buffer.alloc(10))).toBeNull()

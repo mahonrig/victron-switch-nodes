@@ -20,7 +20,9 @@ Each light type is handled by a **profile**:
 | RGB + white light (DP 20 + 51) | Ceiling or table lights with a separate RGB part and white part (category `xdd`) | RGB colour wheel + white colour-temperature wheel; both can be on at once |
 | Standard Tuya light (DP 20–24) | Most bulbs, strips and downlights | Colour wheel (if the light has colour) + white output (colour temperature, dimmer or switch, depending on the light) |
 
-The editor's **Test** button reads the light's data points and picks the profile. Other device types
+The editor's **Test** button reads the light's data points and picks the profile. Some lights leave data points out
+of their status reply (the RGB + white lights often omit DP 51). The node then asks for them explicitly, and with
+the QR login it also uses the product's data point list from Tuya. Other device types
 (plugs, fans, …) can be added as new profiles. See `lib/profiles/`.
 
 ## Setup
@@ -30,8 +32,10 @@ The editor's **Test** button reads the light's data points and picks the profile
    - Enter the *User code* from the app (*Me → Settings → Account and Security → User Code*) and press **QR code**.
      Scan the QR code with the app and confirm the login there. Then pick the light from the list.
    - Or enter the device ID and local key yourself, if you already have them.
-3. **IP address.** Press 🔍 to listen for the light's broadcasts, or enter the IP yourself. Give the light a fixed
-   DHCP lease on your router.
+3. **IP address.** Press 🔍 to search the network, or enter the IP yourself. Give the light a fixed DHCP
+   lease on your router. The search listens for lights announcing themselves (UDP 6666/6667). It also asks
+   protocol 3.5 lights to identify themselves (UDP 7000), because those stay quiet until asked. It only works when
+   Node-RED is on the same network segment as the light, for example on the GX, not in a VM or WSL.
 4. Press **Test**, check the profile and output names, then deploy.
 
 ### About the QR login

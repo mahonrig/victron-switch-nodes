@@ -34,6 +34,14 @@ class TuyaVenusBridge extends EventEmitter {
     this.settleMs = settleMs
     this.ctx = profile.createContext()
     this.outputKeys = profile.outputs(config).map(o => o.key)
+    if (typeof profile.seed === 'function') {
+      // start from what the GX shows (restored from the last run) until the light reports
+      const venus = {}
+      for (const key of this.outputKeys) {
+        venus[key] = { State: device.get(key, 'State'), LightControls: device.get(key, 'LightControls'), Dimming: device.get(key, 'Dimming') }
+      }
+      profile.seed(this.ctx, venus, config)
+    }
     this.online = false
     this.haveState = false
     this.fullDps = {}

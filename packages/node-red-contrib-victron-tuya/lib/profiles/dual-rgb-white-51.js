@@ -39,7 +39,9 @@ function modeFor (rgbOn, whiteOn) {
 const DEFAULT_MIX = { mode: MODE.OFF, hue: 0, sat: 1000, rgbBri: 1000, whiteBri: 1000, temp: 500 }
 
 function createContext () {
-  return { mix: { ...DEFAULT_MIX }, on: false, lastOnMode: MODE.WHITE }
+  // mixKnown: whether DP 51 has been seen. Until then the colour/brightness values are guesses
+  // (defaults or seeded from the GX) and are not reported to Venus.
+  return { mix: { ...DEFAULT_MIX }, on: false, lastOnMode: MODE.WHITE, mixKnown: false }
 }
 
 /**
@@ -48,7 +50,10 @@ function createContext () {
  */
 function absorb (dps, ctx) {
   const mix = decode51(dps?.[DP_MIX])
-  if (mix) ctx.mix = mix
+  if (mix) {
+    ctx.mix = mix
+    ctx.mixKnown = true
+  }
   if (dps && DP_SWITCH in dps) ctx.on = dps[DP_SWITCH] === true
   else if (mix) ctx.on = mix.mode !== MODE.OFF
   if (ctx.mix.mode !== MODE.OFF) ctx.lastOnMode = ctx.mix.mode
@@ -79,6 +84,9 @@ module.exports = {
   encode51,
   MODE,
 
+  /** DPs that identify this profile; the light is asked for any it leaves out of its status reply. */
+  signatureDps: [DP_SWITCH, DP_MIX],
+
   /** Higher is a better match; 0 = not applicable. */
   detect (category, dpIds, dps) {
     const ids = (dpIds || []).map(String)
@@ -101,10 +109,36 @@ module.exports = {
   createContext,
 
   /** Device DPs → Venus values for each output. */
+  /**
+   * Start from the values the GX shows (persisted from the last run), so a GX change made
+   * before the light reports DP 51 doesn't reset the other part to defaults.
+   */
+  seed (ctx, venus, config) {
+    const [minK, maxK] = u.kelvinRange(config)
+    const rgb = venus?.output_1 || {}
+    const white = venus?.output_2 || {}
+    const known = lc => Array.isArray(lc) && lc.length >= 5 && lc.some(v => v !== 0)
+    if (known(rgb.LightControls)) {
+      const [h, s, b] = rgb.LightControls
+      ctx.mix = { ...ctx.mix, hue: u.clamp(Math.round(h), 0, 360), sat: u.to1000(s, 0), rgbBri: u.to1000(b) }
+    }
+    if (known(white.LightControls)) {
+      ctx.mix = { ...ctx.mix, whiteBri: u.to1000(white.LightControls[2]), temp: u.kelvinToTemp(white.LightControls[4], minK, maxK) }
+    }
+    const mode = modeFor(rgb.State === 1, white.State === 1)
+    ctx.mix = { ...ctx.mix, mode }
+    ctx.on = mode !== MODE.OFF
+    if (mode !== MODE.OFF) ctx.lastOnMode = mode
+  },
+
   toVenus (dps, ctx, config) {
     const { rgbOn, whiteOn } = absorb(dps, ctx)
     const [minK, maxK] = u.kelvinRange(config)
     const m = ctx.mix
+    if (!ctx.mixKnown) {
+      // without DP 51 only "switched off" is certain; leave everything else as the GX has it
+      return ctx.on ? {} : { output_1: { State: 0 }, output_2: { State: 0 } }
+    }
     return {
       output_1: { State: rgbOn ? 1 : 0, LightControls: [u.clamp(m.hue, 0, 360), u.to100(m.sat), u.to100(m.rgbBri), 0, 0] },
       output_2: { State: whiteOn ? 1 : 0, LightControls: [0, 0, u.to100(m.whiteBri), 0, u.tempToKelvin(m.temp, minK, maxK)] }

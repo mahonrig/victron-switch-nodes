@@ -33,8 +33,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 let fake, dir, dbus, device, client, bridge, outputs
 
-async function setup ({ profileId = 'dual-rgb-white-51', dps, config = {}, version = '3.5' } = {}) {
-  fake = await createFakeTuyaDevice({ localKey: KEY, dps }).listen()
+async function setup ({ profileId = 'dual-rgb-white-51', dps, config = {}, version = '3.5', queryOmits, ignoreRefresh, venusBefore, waitForState = true } = {}) {
+  fake = await createFakeTuyaDevice({ localKey: KEY, dps, queryOmits, ignoreRefresh }).listen()
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vtuya-'))
   dbus = fakeDbus(() => new FakeBus())
   const profile = getProfile(profileId)
@@ -42,12 +42,15 @@ async function setup ({ profileId = 'dual-rgb-white-51', dps, config = {}, versi
   device = new SwitchDevice(RED, { id: 'tuya.1', customName: cfg.name, outputs: profile.outputs(cfg) },
     { dbus, env: {}, persistDir: dir, cleanupDelayMs: -1, persistDelayMs: 5 })
   await device.ready
-  client = new TuyaClient({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, version, throttleMs: 20, minBackoffMs: 50, connectTimeoutMs: 1500 })
+  // e.g. values restored from the persisted state of a previous run
+  for (const [key, values] of Object.entries(venusBefore || {})) device.set(key, values)
+  client = new TuyaClient({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, version, throttleMs: 20, minBackoffMs: 50, connectTimeoutMs: 1500, ensureDps: profile.signatureDps })
   bridge = new TuyaVenusBridge({ device, client, profile, config: cfg, settleMs: 100 })
   outputs = []
   bridge.on('state', (payload, raw, source) => outputs.push({ payload, raw, source }))
   bridge.start()
-  await waitFor(() => bridge.online && bridge.haveState)
+  if (waitForState) await waitFor(() => bridge.online && bridge.haveState)
+  else await waitFor(() => bridge.online)
 }
 
 afterEach(async () => {
@@ -159,6 +162,53 @@ describe('dual RGB + white light (protocol 3.5)', () => {
     await setup({ dps: initial })
     expect(JSON.stringify(outputs)).not.toContain(KEY)
   })
+})
+
+describe('light that leaves DP 51 out of its query reply (like the real galley light)', () => {
+  const both = dual.encode51({ mode: 7, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 1000 })
+  // the real light also reports DPs 20-24 alongside 51
+  const initial = { 20: true, 21: 'white', 22: 300, 23: 1000, 24: '007803e801f4', 51: both }
+
+  test('the node asks for DP 51 and the GX shows the real state', async () => {
+    await setup({ dps: initial, queryOmits: ['51'] })
+    await waitFor(() => device.get('output_1', 'State') === 1)
+    expect(fake.refreshRequests.some(ids => ids.includes('51'))).toBe(true)
+    expect(device.get('output_1', 'LightControls')).toEqual([120, 100, 50, 0, 0])
+    expect(device.get('output_2', 'State')).toBe(1)
+    expect(device.get('output_2', 'LightControls')).toEqual([0, 0, 30, 0, 6500])
+  })
+
+  test('without DP 51, persisted GX values are kept and a white change keeps the RGB part', async () => {
+    await setup({
+      dps: initial,
+      queryOmits: ['51'],
+      ignoreRefresh: true,
+      waitForState: false,
+      venusBefore: {
+        output_1: { State: 1, LightControls: [120, 100, 50, 0, 0] },
+        output_2: { State: 1, LightControls: [0, 0, 30, 0, 6500] }
+      }
+    })
+    await sleep(300)
+    expect(device.get('output_1', 'LightControls')).toEqual([120, 100, 50, 0, 0]) // not reset to defaults
+    expect(device.get('output_2', 'LightControls')).toEqual([0, 0, 30, 0, 6500])
+
+    gx().gxSetValue('SwitchableOutput/output_2/LightControls', 'ai', [0, 0, 60, 0, 6500])
+    await waitFor(() => fake.received.length > 0)
+    expect(dual.decode51(fake.received.at(-1)['51'])).toEqual({ mode: 7, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 600, temp: 1000 })
+  })
+
+  test('probe asks for the signature DPs and detection picks the dual profile', async () => {
+    fake = await createFakeTuyaDevice({ localKey: KEY, dps: initial, queryOmits: ['51'] }).listen()
+    const { allSignatureDps, detectProfile } = require('../lib/profiles')
+    const res = await TuyaClient.probe({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, version: '3.5', requestDps: allSignatureDps(), timeoutMs: 1500 })
+    expect(res.dps['51']).toBe(both)
+    expect(detectProfile('xdd', res.dps).profile.id).toBe('dual-rgb-white-51')
+    // without 51 the standard profile would have won
+    const { 51: omitted, ...withoutMix } = res.dps
+    expect(omitted).toBeDefined()
+    expect(detectProfile('xdd', withoutMix).profile.id).toBe('standard-light')
+  }, 15000)
 })
 
 describe('standard light (protocol 3.5)', () => {

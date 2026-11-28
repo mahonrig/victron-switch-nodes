@@ -90,6 +90,27 @@ describe('dual-rgb-white-51', () => {
     expect(dual.statusText(n)).toBe('White 5% 2200K')
   })
 
+  test('until DP 51 is seen only "off" is reported', () => {
+    const ctx = dual.createContext()
+    expect(dual.toVenus({ 20: true, 22: 300 }, ctx, cfg)).toEqual({})
+    expect(dual.toVenus({ 20: false }, ctx, cfg)).toEqual({ output_1: { State: 0 }, output_2: { State: 0 } })
+    expect(dual.toVenus({ 20: true, 51: 'AAUAAAPoA+gAMgAA' }, ctx, cfg).output_2).toEqual({ State: 1, LightControls: [0, 0, 5, 0, 2200] })
+  })
+
+  test('seed rebuilds the mix from GX values, skipping parts with no values', () => {
+    const ctx = dual.createContext()
+    dual.seed(ctx, {
+      output_1: { State: 1, LightControls: [200, 40, 60, 0, 0] },
+      output_2: { State: 0, LightControls: [0, 0, 0, 0, 0] }
+    }, cfg)
+    expect(ctx.mix).toEqual({ mode: 6, hue: 200, sat: 400, rgbBri: 600, whiteBri: 1000, temp: 500 })
+    expect(ctx.on).toBe(true)
+    expect(ctx.mixKnown).toBe(false)
+    // a white change keeps the seeded RGB part
+    const dps = dual.toTuya('output_2', { State: 1 }, ctx, cfg)
+    expect(dual.decode51(dps['51'])).toMatchObject({ mode: 7, hue: 200, sat: 400, rgbBri: 600 })
+  })
+
   test('outputs', () => {
     expect(dual.outputs(cfg).map(o => [o.key, o.type, o.customName])).toEqual([
       ['output_1', 11, 'Galley table RGB'],
