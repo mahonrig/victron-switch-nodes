@@ -126,7 +126,7 @@
           $('#node-config-input-fetchedAt').val(new Date().toISOString())
           renderDevices()
           qrStatus(devices.length
-            ? `Logged in and out again: ${devices.length} device${devices.length === 1 ? '' : 's'} with a local key. Click Add/Update, then pick the lights in the light nodes.`
+            ? `Logged in and out again: ${devices.length} device${devices.length === 1 ? '' : 's'} with a local key. Click Add/Update, then pick the devices in the device nodes.`
             : 'No devices with a local key were found on this account.')
         }
 
@@ -165,13 +165,13 @@
       inputs: 1,
       outputs: 1,
       icon: 'font-awesome/fa-lightbulb-o',
-      paletteLabel: 'Tuya light',
+      paletteLabel: 'Tuya Switch',
       outputLabels: function (i) {
         if (this.profile === 'dual-rgb-white-51') return ['RGB', 'white'][i]
         return 'light state'
       },
       label: function () {
-        return this.name || 'Tuya light'
+        return this.name || 'Tuya Switch'
       },
       oneditprepare: function () {
         const node = this
@@ -227,7 +227,7 @@
           const $sel = $('#victron-tuya-device-pick').empty()
           if (!acct) return
           const devices = accountDevices(acct)
-          $sel.append($('<option>').val('').text(devices.length ? 'Select a light…' : 'No devices: edit the account and fetch them from Smart Life'))
+          $sel.append($('<option>').val('').text(devices.length ? 'Select a device…' : 'No devices: edit the account and fetch them from Smart Life'))
           const current = $('#node-input-deviceId').val()
           devices.forEach(function (d) {
             $sel.append($('<option>').val(d.id).text(`${d.name || d.id} (${d.category || '?'}${d.homeName ? ', ' + d.homeName : ''})`))
@@ -270,7 +270,7 @@
         })
 
         $('#victron-tuya-test').on('click', function () {
-          const $r = $('#victron-tuya-test-result').text('Connecting to the light…')
+          const $r = $('#victron-tuya-test-result').text('Connecting to the device…')
           const acct = accountNode()
           post('victron-tuya/probe', {
             nodeId: node.id,
@@ -288,7 +288,7 @@
             $('#node-input-version').val(r.version)
             const fromCloud = r.specDpIds.filter(function (k) { return !r.liveDpIds.includes(k) })
             $r.text(`OK, protocol ${r.version}${r.fromRunningNode ? ' (from the deployed node)' : ''}. ` +
-              `Data points from the light: ${JSON.stringify(r.dps)}` +
+              `Data points from the device: ${JSON.stringify(r.dps)}` +
               (fromCloud.length ? `; also defined for this product: ${fromCloud.join(', ')}` : '') + '. ' +
               (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile; pick one.'))
           }).fail(function (xhr) { $r.text(errText(xhr)) })
@@ -298,7 +298,7 @@
       oneditsave: function () {
         // RGB + white lights get one output per part
         $('#node-input-outputs').val($('#node-input-profile').val() === 'dual-rgb-white-51' ? 2 : 1)
-        // a light from an account keeps no key of its own
+        // a device from an account keeps no key of its own
         const acct = $('#node-input-account').val()
         if (acct && acct !== '_ADD_') $('#node-input-localKey').val('')
       }
@@ -414,7 +414,7 @@
   <input type="hidden" id="node-config-input-fetchedAt">
   <input type="hidden" id="node-config-input-keys">
 
-  <h4>Fetch from Smart Life <span style="font-weight: normal; font-size: 0.85em">(again only for new or re-paired lights)</span></h4>
+  <h4>Fetch from Smart Life <span style="font-weight: normal; font-size: 0.85em">(again only for new or re-paired devices)</span></h4>
   <div class="form-row">
     <label for="victron-tuya-usercode"><i class="fa fa-user"></i> User code</label>
     <input type="text" id="victron-tuya-usercode" placeholder="App: Me → Settings → Account and Security → User Code" style="width: 55%">
@@ -451,31 +451,31 @@
 
 <script type="text/html" data-help-name="victron-tuya-account">
   <p>A Smart Life / Tuya Smart account: the list of its devices and their local keys, read with <b>one</b> QR-code
-    login. Every <i>Tuya light</i> node can then pick its light from this list, without its own scan.</p>
+    login. Every <i>Tuya Switch</i> node can then pick its device from this list, without its own scan.</p>
   <p>Enter the <i>User code</i> from the app (Me → Settings → Account and Security → User Code), press
     <i>QR code</i>, scan it with the app and confirm. The node logs in, reads the devices, and logs out again.
     No cloud tokens are kept: the device list is stored in the flow and the keys in Node-RED's encrypted
     credentials (not included when exporting the flow).</p>
-  <p>Fetch again only after adding a new light to the app, or after re-pairing one (which changes its key).
-    All light nodes using this account pick up the new keys on the next deploy.</p>
+  <p>Fetch again only after adding a new device to the app, or after re-pairing one (which changes its key).
+    All device nodes using this account pick up the new keys on the next deploy.</p>
 </script>
 
 <script type="text/html" data-help-name="victron-tuya">
-  <p>Makes a Tuya Wi-Fi light (Smart Life / Tuya Smart) appear as a switch on a Victron GX device, and keeps the
-  two in sync both ways. The light is controlled <b>locally</b> over your network; the Tuya cloud is not used.</p>
+  <p>Makes a Tuya Wi-Fi device (Smart Life / Tuya Smart) appear as a switch on a Victron GX device, and keeps the
+  two in sync both ways. The device is controlled <b>locally</b> over your network; the Tuya cloud is not used.</p>
 
   <h3>Setup</h3>
   <ol>
-    <li><b>Light.</b> Pick a <i>Smart Life account</i> (add one with the pencil button: one QR scan reads all
-      your lights and their keys) and choose the light. Or leave the account empty and enter the device ID and
+    <li><b>Device.</b> Pick a <i>Smart Life account</i> (add one with the pencil button: one QR scan reads all
+      your devices and their keys) and choose the device. Or leave the account empty and enter the device ID and
       local key yourself.</li>
-    <li><b>IP address.</b> Press 🔍 to listen for the light's broadcasts, or enter the IP (a fixed DHCP lease is
+    <li><b>IP address.</b> Press 🔍 to listen for the devices's broadcasts, or enter the IP (a fixed DHCP lease is
       recommended).</li>
-    <li><b>Test.</b> Connects to the light, reads its data points and picks a matching profile.</li>
+    <li><b>Test.</b> Connects to the device, reads its data points and picks a matching profile.</li>
   </ol>
   <p>Many Tuya devices accept only <b>one</b> local connection: disable other local integrations for the same
-    light (e.g. node-red-contrib-tuya-devices, Home Assistant local Tuya).</p>
-  <p>The local key changes if the light is removed from the app and paired again; then fetch it again.</p>
+    device (e.g. node-red-contrib-tuya-devices, Home Assistant local Tuya).</p>
+  <p>The local key changes if the device is removed from the app and paired again; it will have to be fetched again.</p>
 
   <h3>Profiles</h3>
   <dl>

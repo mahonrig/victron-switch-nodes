@@ -1,6 +1,6 @@
 /**
- * victron-tuya: one node per Tuya Wi-Fi light. Publishes a Venus OS switch device whose
- * outputs come from a device profile, and keeps it in sync with the light over the local
+ * victron-tuya: one node per Tuya Wi-Fi device. Publishes a Venus OS switch device whose
+ * outputs come from a device profile, and keeps it in sync with the device over the local
  * Tuya protocol. No cloud is used for control; the cloud is only (optionally) contacted
  * from the editor, once, to read the device's id and local key.
  */
@@ -27,7 +27,7 @@ module.exports = function (RED) {
 
   /**
    * Config node: a Smart Life account snapshot (device list + local keys from one QR login),
-   * shared by every light node. No cloud tokens are stored.
+   * shared by every device node. No cloud tokens are stored.
    */
   function VictronTuyaAccountNode (config) {
     RED.nodes.createNode(this, config)
@@ -48,7 +48,7 @@ module.exports = function (RED) {
     credentials: { keys: { type: 'password' } }
   })
 
-  /** Local key for a light node's config: from its Smart Life account, or its own credential. */
+  /** Local key for a device node's config: from its Smart Life account, or its own credential. */
   function resolveKey (config, credentials) {
     if (config.account) {
       const acct = RED.nodes.getNode(config.account)
@@ -75,7 +75,7 @@ module.exports = function (RED) {
     const { key, error } = resolveKey(config, node.credentials)
     if (error) return fail(error)
 
-    const name = config.name || 'Tuya light'
+    const name = config.name || 'Tuya Switch'
     const cfg = {
       name,
       group: config.group || '',
@@ -101,7 +101,7 @@ module.exports = function (RED) {
     let deviceOnline = false
     let stateText = ''
     function updateStatus () {
-      if (!deviceOnline) return node.status({ fill: 'red', shape: 'ring', text: `Light ${config.ip} offline` })
+      if (!deviceOnline) return node.status({ fill: 'red', shape: 'ring', text: `Device ${config.ip} offline` })
       if (!venusReady) return node.status({ fill: 'yellow', shape: 'ring', text: 'Waiting for Venus D-Bus' })
       node.status({ fill: 'green', shape: 'dot', text: `${stateText || 'Connected'} (#${device.iface.DeviceInstance})` })
     }
@@ -213,7 +213,7 @@ module.exports = function (RED) {
   })
 
   /**
-   * Pick a profile from the light's live DPs plus the product's DP list from the cloud
+   * Pick a profile from the devices's live DPs plus the product's DP list from the cloud
    * (specDpIds, when the device came from the QR login).
    */
   function suggest (category, liveDps, specDpIds) {
@@ -244,7 +244,7 @@ module.exports = function (RED) {
       if (!key && nodeId) key = RED.nodes.getCredentials(nodeId)?.localKey || null
     }
     if (!key) return fail(res, new Error(accountId ? 'This device is not in the account (or the account is not deployed and was not refreshed in this editor). Refresh the account from Smart Life.' : 'Enter the local key'))
-    // the light may accept only one local connection: reuse the deployed node's
+    // the device may accept only one local connection: reuse the deployed node's
     const live = running.get(deviceId)
     if (live && live.client.connected && Object.keys(live.client.dps).length) {
       return res.json({ version: live.client.activeVersion, dps: live.client.dps, ...suggest(category, live.client.dps, specDpIds), fromRunningNode: true })
@@ -257,7 +257,7 @@ module.exports = function (RED) {
         port: Number(port) || 6668,
         version: version || 'auto',
         timeoutMs: 5000,
-        requestDps: allSignatureDps() // lights may leave identifying DPs out of their status reply
+        requestDps: allSignatureDps() // devices may leave identifying DPs out of their status reply
       })
       res.json({ ...r, ...suggest(category, r.dps, specDpIds) })
     } catch (err) {
