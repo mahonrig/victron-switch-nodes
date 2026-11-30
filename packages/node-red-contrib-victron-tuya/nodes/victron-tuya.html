@@ -290,7 +290,7 @@
             $r.text(`OK, protocol ${r.version}${r.fromRunningNode ? ' (from the deployed node)' : ''}. ` +
               `Data points from the device: ${JSON.stringify(r.dps)}` +
               (fromCloud.length ? `; also defined for this product: ${fromCloud.join(', ')}` : '') + '. ' +
-              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile; pick one.'))
+              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile: press Test again, or pick one.'))
           }).fail(function (xhr) { $r.text(errText(xhr)) })
         })
 

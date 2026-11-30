@@ -264,8 +264,15 @@ module.exports = function (RED) {
     // the device may accept only one local connection: reuse the deployed node's
     // …or a Tuya Master Switch's own connection to it
     const live = running.get(deviceId) || directByDevice.get(deviceId)
-    if (live && live.client.connected && Object.keys(live.client.dps).length) {
-      return res.json({ version: live.client.activeVersion, dps: live.client.dps, ...suggest(category, live.client.dps, specDpIds), fromRunningNode: true })
+    if (live && live.client && live.client.connected && Object.keys(live.client.dps).length) {
+      // the running connection may not have every identifying DP yet (DP 51 only comes when asked)
+      const missing = allSignatureDps().filter(k => !(k in live.client.dps))
+      if (missing.length) {
+        await live.client.requestDps(missing, 2000)
+        await new Promise(resolve => setTimeout(resolve, 300))
+      }
+      const dps = { ...live.client.dps }
+      return res.json({ version: live.client.activeVersion, dps, ...suggest(category, dps, specDpIds), fromRunningNode: true })
     }
     try {
       const r = await TuyaClient.probe({
@@ -274,8 +281,10 @@ module.exports = function (RED) {
         ip,
         port: Number(port) || 6668,
         version: version || 'auto',
-        timeoutMs: 5000,
-        requestDps: allSignatureDps() // devices may leave identifying DPs out of their status reply
+        timeoutMs: 6000,
+        // devices may leave identifying DPs out of their reply, or answer in parts: the probe
+        // merges every report and keeps asking until all of them are in (or 3 rounds are done)
+        requestDps: allSignatureDps()
       })
       res.json({ ...r, ...suggest(category, r.dps, specDpIds) })
     } catch (err) {

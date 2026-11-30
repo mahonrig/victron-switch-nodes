@@ -248,9 +248,56 @@ describe('TuyaClient.probe', () => {
   test('reads DPs with auto version and fails cleanly on a wrong key', async () => {
     fake = await createFakeTuyaDevice({ localKey: KEY, dps: { 20: true, 51: 'AAUAAAPoA+gAMgAA' } }).listen()
     const res = await TuyaClient.probe({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, timeoutMs: 1500 })
-    expect(res).toEqual({ version: '3.5', dps: { 20: true, 51: 'AAUAAAPoA+gAMgAA' } })
+    expect(res).toMatchObject({ version: '3.5', dps: { 20: true, 51: 'AAUAAAPoA+gAMgAA' } })
     await expect(TuyaClient.probe({ id: fake.id, key: 'ffffffffffffffff', ip: '127.0.0.1', port: fake.port, version: '3.5', timeoutMs: 1000 }))
       .rejects.toThrow(/Could not read the device/)
     expect(fake.sockets.size).toBe(0) // probe released the connection
+  }, 15000)
+})
+
+describe('probe robustness (partial answers)', () => {
+  const { allSignatureDps, detectProfile } = require('../lib/profiles')
+  const galley = { 20: true, 21: 'white', 22: 300, 23: 1000, 24: '007803e801f4', 51: dual.encode51({ mode: 7, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 1000 }) }
+  const detects = dps => detectProfile('xdd', dps)?.profile.id
+  const probe = (port, extra = {}) => TuyaClient.probe({
+    id: fake.id,
+    key: KEY,
+    ip: '127.0.0.1',
+    port,
+    version: '3.5',
+    timeoutMs: 6000,
+    requestDps: allSignatureDps(),
+    isComplete: dps => !!detectProfile('xdd', dps),
+    ...extra
+  })
+
+  test('a partial first query reply is completed by later rounds', async () => {
+    fake = await createFakeTuyaDevice({ localKey: KEY, dps: galley, queryOmits: ['51'], firstQueryPartial: { 21: 'white' } }).listen()
+    const r = await probe(fake.port)
+    expect(detects(r.dps)).toBe('dual-rgb-white-51')
+    expect(Object.keys(r.dps).sort()).toEqual(['20', '21', '22', '23', '24', '51'])
+  }, 15000)
+
+  test('a status push taken as the query answer does not hide the other DPs', async () => {
+    fake = await createFakeTuyaDevice({ localKey: KEY, dps: galley, queryOmits: ['51'], pushBeforeFirstReply: { 25: 'scene' }, ignoreRefresh: false }).listen()
+    const r = await probe(fake.port)
+    expect(detects(r.dps)).toBe('dual-rgb-white-51')
+  }, 15000)
+
+  test('a partial first reply is completed by asking again when the light ignores refresh requests', async () => {
+    fake = await createFakeTuyaDevice({ localKey: KEY, dps: { 20: true, 21: 'white', 22: 300, 23: 1000, 24: '007803e801f4' }, firstQueryPartial: { 21: 'white' }, ignoreRefresh: true }).listen()
+    const r = await probe(fake.port, { isComplete: dps => !!detectProfile('dj', dps) })
+    expect(detectProfile('dj', r.dps)?.profile.id).toBe('standard-light')
+    expect(r.rounds).toBeGreaterThanOrEqual(2)
+  }, 15000)
+
+  test('a light that never reports DP 51 returns its other DPs without hanging', async () => {
+    fake = await createFakeTuyaDevice({ localKey: KEY, dps: galley, queryOmits: ['51'], ignoreRefresh: true }).listen()
+    const started = Date.now()
+    // asks for 51 (from the cloud list) for a few rounds, then gives up
+    const r = await probe(fake.port, { isComplete: dps => '51' in dps })
+    expect(Date.now() - started).toBeLessThan(7000)
+    expect(detects(r.dps)).toBe('standard-light')
+    expect(r.rounds).toBe(3)
   }, 15000)
 })

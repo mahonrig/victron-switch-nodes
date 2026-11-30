@@ -118,6 +118,12 @@
                 const how = n ? 'Uses the Tuya Switch node "' + (n.name || n.id) + '" while it is deployed.' : 'The master connects to it directly.'
                 const p = profiles.find(function (x) { return x.id === effectiveProfile() })
                 $note.text(how + (row.data('detected') ? ' ' + row.data('detected') : (p ? ' Type: ' + p.label + '.' : '')))
+                if (row.data('retry')) {
+                  $('<a>', { href: '#', style: 'margin-left: 6px' }).text('Retry').on('click', function (e) {
+                    e.preventDefault()
+                    probe()
+                  }).appendTo($note)
+                }
               }
             }
             /**
@@ -131,6 +137,7 @@
               const acctNode = RED.nodes.node(s.accountId)
               const pending = acctNode && acctNode.credentials && acctNode.credentials.keys
               row.data('detected', 'Checking the light…')
+              row.data('retry', false)
               refresh()
               post('victron-tuya/probe', {
                 accountId: s.accountId,
@@ -145,10 +152,14 @@
                 row.data('profile', r.profile || row.data('profile') || '')
                 row.data('dpIds', r.dpIds || row.data('dpIds'))
                 const p = profiles.find(function (x) { return x.id === r.profile })
-                row.data('detected', 'Detected: ' + (p ? p.label : 'unknown type, choose one') + ' (protocol ' + r.version + ').')
+                row.data('detected', p
+                  ? 'Detected: ' + p.label + ' (protocol ' + r.version + ').'
+                  : "Couldn't detect the type. The light reported DPs " + (r.liveDpIds.join(', ') || 'none') + '. Retry, or choose a type.')
+                row.data('retry', !p)
                 refresh()
               }).fail(function (xhr) {
                 row.data('detected', 'Could not reach the light: ' + ((xhr.responseJSON && xhr.responseJSON.error) || 'request failed'))
+                row.data('retry', true)
                 refresh()
               })
             }

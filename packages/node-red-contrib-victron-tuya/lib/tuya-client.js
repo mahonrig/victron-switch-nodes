@@ -242,42 +242,64 @@ class TuyaClient extends EventEmitter {
 
   /** One-off: connect, read all DPs, disconnect. Used by the editor's "Test" button. */
   /**
-   * @param {string[]} [requestDps] DPs to ask for if the query reply leaves them out
-   * @returns {Promise<{ version, dps }>}
+   * One-off: connect, read the device's DPs, disconnect. Used by the editors' "Test"/detection.
+   *
+   * Lights don't always answer in one go: a query reply can be partial, an unsolicited status
+   * push can be taken as the reply (tuyapi matches replies by sequence number), and some DPs
+   * (e.g. 51) only come when asked for. So every report during the probe is merged, and up to
+   * `rounds` rounds of "query + ask for missing DPs" run until `isComplete(dps)` is true.
+   *
+   * @param {string[]} [requestDps] DPs to ask for if they're missing
+   * @param {function} [isComplete] (dps) → true once enough is known (default: all requestDps present)
+   * @returns {Promise<{ version, dps, rounds }>}
    */
-  static async probe ({ id, key, ip, port = 6668, version = 'auto', TuyAPI = require('tuyapi'), timeoutMs = 8000, requestDps = [] }) {
+  static async probe ({
+    id, key, ip, port = 6668, version = 'auto', TuyAPI = require('tuyapi'),
+    timeoutMs = 8000, requestDps = [], isComplete, rounds: maxRounds = 3, roundMs = 1500
+  }) {
     validate({ id, key, ip })
     const versions = version === 'auto' ? AUTO_VERSIONS : [String(version)]
+    const wanted = requestDps.map(String)
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+    const within = (promise, ms, what) => {
+      let timer
+      return Promise.race([
+        promise,
+        new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms) })
+      ]).finally(() => clearTimeout(timer))
+    }
     let lastErr
     for (const v of versions) {
       const dev = new TuyAPI({ id, key, ip, port, version: v, issueGetOnConnect: false })
       dev.on('error', () => {})
-      let timer
+      const dps = {}
+      const collect = payload => {
+        if (payload && typeof payload === 'object' && payload.dps && typeof payload.dps === 'object') Object.assign(dps, payload.dps)
+      }
+      dev.on('data', collect)
+      dev.on('dp-refresh', collect)
+      const complete = () => isComplete ? !!isComplete({ ...dps }) : wanted.every(k => k in dps)
       try {
-        const data = await Promise.race([
-          dev.connect().then(() => dev.get({ schema: true })),
-          new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('timed out')), timeoutMs) })
-        ])
-        if (data && data.dps) {
-          const dps = { ...data.dps }
-          const missing = requestDps.map(String).filter(k => !(k in dps))
-          if (missing.length) {
-            const collect = payload => { if (payload && payload.dps) Object.assign(dps, payload.dps) }
-            dev.on('data', collect)
-            dev.on('dp-refresh', collect)
-            await requestRefresh(dev, missing, 1500)
-            await new Promise(resolve => setTimeout(resolve, 300)) // the status push follows the ack
-          }
-          return { version: v, dps }
+        await within(dev.connect(), timeoutMs, 'connect')
+        const deadline = Date.now() + timeoutMs
+        let rounds = 0
+        while (rounds < maxRounds && Date.now() < deadline) {
+          rounds++
+          collect(await within(dev.get({ schema: true }), roundMs, 'query').catch(() => null))
+          if (complete()) break
+          const missing = wanted.filter(k => !(k in dps))
+          if (missing.length) await requestRefresh(dev, missing, roundMs)
+          await sleep(300) // a status push follows the refresh ack
+          if (complete()) break
         }
+        if (Object.keys(dps).length) return { version: v, dps, rounds }
         lastErr = new Error('Device returned no data points')
       } catch (err) {
         lastErr = err
       } finally {
-        clearTimeout(timer)
         destroyDevice(dev)
         // let the device release the socket before trying the next version
-        await new Promise(resolve => setTimeout(resolve, 200))
+        await sleep(200)
       }
     }
     throw new Error(`Could not read the device (${lastErr ? lastErr.message : 'unknown error'}). Check the IP, the local key, and that no other app holds the device's local connection.`)

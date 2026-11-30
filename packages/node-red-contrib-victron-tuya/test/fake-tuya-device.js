@@ -59,8 +59,11 @@ function decodeFrames (buffer, key) {
  * @param {object} opts
  * @param {string[]} [opts.queryOmits] DPs left out of DP_QUERY replies (the galley light omits '51')
  * @param {boolean} [opts.ignoreRefresh] don't answer DP_REFRESH with the requested DPs
+ * @param {object} [opts.firstQueryPartial] answer the first DP_QUERY of each connection with only these DPs
+ * @param {object} [opts.pushBeforeFirstReply] before the first DP_QUERY reply, push a STATUS with these DPs
+ *   using the query's sequence number (tuyapi then takes the push as the query's answer)
  */
-function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123456789abcdef', dps = {}, queryOmits = [], ignoreRefresh = false } = {}) {
+function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123456789abcdef', dps = {}, queryOmits = [], ignoreRefresh = false, firstQueryPartial = null, pushBeforeFirstReply = null } = {}) {
   const fake = {
     id,
     dps: { ...dps },
@@ -76,7 +79,7 @@ function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123
     if (fake.sockets.size >= fake.maxClients) return socket.destroy()
     fake.sockets.add(socket)
     fake.connections++
-    const conn = { sessionKey: null, clientRandom: null, deviceRandom: null, seq: 100 }
+    const conn = { sessionKey: null, clientRandom: null, deviceRandom: null, seq: 100, queries: 0 }
     socket.on('close', () => fake.sockets.delete(socket))
     socket.on('error', () => {})
 
@@ -111,7 +114,13 @@ function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123
           // session key = AES-GCM(localKey, iv = clientRandom[0:12]) of the xor, ciphertext only
           conn.sessionKey = gcmEncrypt(key, conn.clientRandom.subarray(0, 12), xor).ct
         } else if (f.cmd === CMD.DP_QUERY_NEW) {
-          const reply = Object.fromEntries(Object.entries(fake.dps).filter(([k]) => !queryOmits.includes(k)))
+          const first = conn.queries++ === 0
+          if (first && pushBeforeFirstReply) {
+            sendJson(CMD.STATUS, { protocol: 4, t: Math.floor(Date.now() / 1000), data: { dps: pushBeforeFirstReply } }, f.seq, true)
+          }
+          const reply = first && firstQueryPartial
+            ? firstQueryPartial
+            : Object.fromEntries(Object.entries(fake.dps).filter(([k]) => !queryOmits.includes(k)))
           sendJson(CMD.DP_QUERY_NEW, { dps: reply }, f.seq)
         } else if (f.cmd === CMD.HEART_BEAT) {
           send(CMD.HEART_BEAT, Buffer.alloc(0), f.seq)
