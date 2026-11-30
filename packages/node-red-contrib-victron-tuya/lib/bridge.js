@@ -153,6 +153,18 @@ class TuyaVenusBridge extends EventEmitter {
     this._send(this.profile.fromInput(payload, this.ctx, this.config, part), 'input')
   }
 
+  /** Master switch command (see victron-virtual-switch-core MasterSwitch) for one part or 'both'. */
+  applyCommon (cmd, part) {
+    if (typeof this.profile.fromCommon !== 'function') throw new Error(`${this.profile.label} can't be part of a master switch`)
+    this._send(this.profile.fromCommon(cmd, this.ctx, this.config, part || 'both'), 'master')
+  }
+
+  /** Current state for a master switch, or null while it isn't known yet. */
+  commonState (part) {
+    if (!this.haveState || typeof this.profile.commonState !== 'function') return null
+    return this.profile.commonState(this.ctx, this.config, part || 'both')
+  }
+
   _send (dps, source) {
     if (!dps || Object.keys(dps).length === 0) return
     this.lastCommandAt = Date.now()

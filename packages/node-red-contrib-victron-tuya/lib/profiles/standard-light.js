@@ -203,6 +203,53 @@ module.exports = {
     return dps
   },
 
+  /**
+   * Master switch command { on, brightness, hue, saturation, kelvin } → DPs. A colour selects
+   * colour mode, a colour temperature white mode; brightness applies to the current mode.
+   */
+  fromCommon (cmd, ctx, config) {
+    const l = layout(config)
+    const [minK, maxK] = u.kelvinRange(config)
+    const dps = {}
+    if (cmd.on !== undefined) dps[DP.SWITCH] = !!cmd.on
+    const colour = l.hasColour && (cmd.hue !== undefined || cmd.saturation !== undefined)
+    const white = l.whiteType === SWITCH_TYPE.CCT_WHEEL && cmd.kelvin !== undefined
+    if (colour) {
+      ctx.hsv = {
+        h: cmd.hue !== undefined ? u.clamp(Math.round(cmd.hue), 0, 360) : ctx.hsv.h,
+        s: cmd.saturation !== undefined ? u.to1000(cmd.saturation, 0) : ctx.hsv.s,
+        v: cmd.brightness !== undefined ? u.to1000(cmd.brightness) : ctx.hsv.v
+      }
+      dps[DP.COLOUR] = formatColour(ctx.hsv)
+      dps[DP.MODE] = 'colour'
+    } else if (white) {
+      dps[DP.TEMP] = ctx.temp = u.kelvinToTemp(cmd.kelvin, minK, maxK)
+      if (cmd.brightness !== undefined) dps[DP.BRIGHT] = ctx.bri = u.to1000(cmd.brightness)
+      if (l.hasColour) dps[DP.MODE] = 'white'
+    } else if (cmd.brightness !== undefined) {
+      if (l.hasColour && ctx.mode !== 'white') {
+        ctx.hsv = { ...ctx.hsv, v: u.to1000(cmd.brightness) }
+        dps[DP.COLOUR] = formatColour(ctx.hsv)
+      } else if (l.whiteType !== SWITCH_TYPE.TOGGLE) {
+        dps[DP.BRIGHT] = ctx.bri = u.to1000(cmd.brightness)
+      }
+    }
+    if (DP.SWITCH in dps) ctx.on = dps[DP.SWITCH]
+    if (DP.MODE in dps) ctx.mode = dps[DP.MODE]
+    return dps
+  },
+
+  /** State for a master switch, following the light's current mode. */
+  commonState (ctx, config) {
+    const l = layout(config)
+    const [minK, maxK] = u.kelvinRange(config)
+    const colourMode = l.hasColour && ctx.mode !== 'white'
+    const out = { on: ctx.on, brightness: u.to100(colourMode ? ctx.hsv.v : ctx.bri) }
+    if (l.hasColour) Object.assign(out, { hue: ctx.hsv.h, saturation: u.to100(ctx.hsv.s) })
+    if (l.whiteType === SWITCH_TYPE.CCT_WHEEL) out.kelvin = u.tempToKelvin(ctx.temp, minK, maxK)
+    return out
+  },
+
   normalised (ctx, config) {
     const l = layout(config)
     const [minK, maxK] = u.kelvinRange(config)

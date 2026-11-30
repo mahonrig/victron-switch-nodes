@@ -208,3 +208,54 @@ describe('detectProfile', () => {
     expect(getProfile('standard-light')).toBe(std)
   })
 })
+
+describe('master switch support (fromCommon / commonState)', () => {
+  const both = dual.encode51({ mode: 6, hue: 120, sat: 1000, rgbBri: 800, whiteBri: 300, temp: 1000 })
+
+  test('dual: a part only gets what applies to it', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: both }, ctx, cfg)
+    // white part: on + kelvin + brightness; RGB untouched
+    let mix = dual.decode51(dual.fromCommon({ on: true, brightness: 40, kelvin: 2200, hue: 10 }, ctx, cfg, 'white')['51'])
+    expect(mix).toEqual({ mode: 7, hue: 120, sat: 1000, rgbBri: 800, whiteBri: 400, temp: 0 })
+    // rgb part: colour, not kelvin
+    mix = dual.decode51(dual.fromCommon({ hue: 240, saturation: 50, kelvin: 6500 }, ctx, cfg, 'rgb')['51'])
+    expect(mix).toMatchObject({ hue: 240, sat: 500, temp: 0, mode: 7 })
+    // off for one part
+    mix = dual.decode51(dual.fromCommon({ on: false }, ctx, cfg, 'rgb')['51'])
+    expect(mix.mode).toBe(5)
+  })
+
+  test('dual "both": on restores the last mode, off switches both off', () => {
+    const ctx = dual.createContext()
+    dual.toVenus({ 20: true, 51: both }, ctx, cfg) // RGB only
+    let dps = dual.fromCommon({ on: false }, ctx, cfg, 'both')
+    expect(dps['20']).toBe(false)
+    dps = dual.fromCommon({ on: true }, ctx, cfg)
+    expect(dual.decode51(dps['51']).mode).toBe(6)
+  })
+
+  test('dual commonState per part', () => {
+    const ctx = dual.createContext()
+    expect(dual.commonState(ctx, cfg, 'white')).toEqual({ on: false }) // DP 51 not seen yet: only "off" is certain
+    dual.toVenus({ 20: true }, ctx, cfg)
+    expect(dual.commonState(ctx, cfg, 'white')).toBeNull()
+    dual.toVenus({ 20: true, 51: both }, ctx, cfg)
+    expect(dual.commonState(ctx, cfg, 'rgb')).toEqual({ on: true, brightness: 80, hue: 120, saturation: 100 })
+    expect(dual.commonState(ctx, cfg, 'white')).toEqual({ on: false, brightness: 30, kelvin: 6500 })
+    expect(dual.commonState(ctx, cfg, 'both')).toEqual({ on: true, brightness: 80, hue: 120, saturation: 100, kelvin: 6500 })
+  })
+
+  test('standard: colour selects colour mode, kelvin white mode, brightness follows the mode', () => {
+    const all = { ...cfg, dpIds: ['20', '21', '22', '23', '24'] }
+    const ctx = std.createContext()
+    std.toVenus({ 20: true, 21: 'white', 22: 500, 23: 0, 24: '000003e803e8' }, ctx, all)
+    expect(std.fromCommon({ brightness: 30 }, ctx, all)).toEqual({ 22: 300 })
+    expect(std.fromCommon({ hue: 120, saturation: 100 }, ctx, all)).toEqual({ 24: '007803e803e8', 21: 'colour' })
+    expect(std.fromCommon({ brightness: 50 }, ctx, all)).toEqual({ 24: '007803e801f4' })
+    expect(std.commonState(ctx, all)).toEqual({ on: true, brightness: 50, hue: 120, saturation: 100, kelvin: 2200 })
+    expect(std.fromCommon({ kelvin: 9000, on: true }, ctx, all)).toEqual({ 20: true, 23: 1000, 21: 'white' }) // clamped to its range
+    const toggleOnly = { ...cfg, dpIds: ['20'] }
+    expect(std.fromCommon({ on: false, brightness: 10 }, std.createContext(), toggleOnly)).toEqual({ 20: false })
+  })
+})

@@ -13,6 +13,7 @@ const { discover } = require('../lib/discover')
 const cloud = require('../lib/cloud-login')
 const { LoginFlow } = require('../lib/login-flow')
 const { Account } = require('../lib/account')
+const members = require('../lib/members')
 
 const PASSWORD_PLACEHOLDER = '__PWRD__'
 
@@ -164,6 +165,20 @@ module.exports = function (RED) {
     })
 
     updateStatus()
+    // available to Tuya Master Switch nodes, which control it through this node's connection
+    const member = {
+      name,
+      profileId: profile.id,
+      parts: profile.parts || null,
+      online: () => bridge.online,
+      state: (part) => bridge.commonState(part),
+      apply: (cmd, part) => bridge.applyCommon(cmd, part)
+    }
+    bridge.on('state', () => members.notify(node.id))
+    bridge.on('online', () => members.notify(node.id))
+    node.on('close', () => members.unregister(node.id, member))
+    members.register(node.id, member)
+
     bridge.start()
   }
 

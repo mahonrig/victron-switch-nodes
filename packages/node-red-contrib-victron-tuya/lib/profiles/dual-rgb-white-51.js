@@ -235,6 +235,58 @@ module.exports = {
     return ctx.mixKnown || !ctx.on
   },
 
+  /**
+   * Master switch command { on, brightness, hue, saturation, kelvin } → DPs, for one part
+   * ('rgb' | 'white') or 'both'. Colour goes to the RGB part, colour temperature to the white part.
+   */
+  fromCommon (cmd, ctx, config, part = 'both') {
+    let { rgbOn, whiteOn } = effective(ctx)
+    const rgbP = part !== 'white'
+    const whiteP = part !== 'rgb'
+    const [minK, maxK] = u.kelvinRange(config)
+    const mix = { ...ctx.mix }
+    if (cmd.on !== undefined) {
+      if (part === 'both') {
+        if (!cmd.on) {
+          rgbOn = whiteOn = false
+        } else if (!rgbOn && !whiteOn) { // switching on restores the light's last mode
+          rgbOn = ctx.lastOnMode === MODE.RGB || ctx.lastOnMode === MODE.BOTH
+          whiteOn = ctx.lastOnMode === MODE.WHITE || ctx.lastOnMode === MODE.BOTH
+        }
+      } else if (rgbP) {
+        rgbOn = !!cmd.on
+      } else {
+        whiteOn = !!cmd.on
+      }
+    }
+    if (cmd.brightness !== undefined) {
+      if (rgbP) mix.rgbBri = u.to1000(cmd.brightness)
+      if (whiteP) mix.whiteBri = u.to1000(cmd.brightness)
+    }
+    if (rgbP && cmd.hue !== undefined) mix.hue = u.clamp(Math.round(cmd.hue), 0, 360)
+    if (rgbP && cmd.saturation !== undefined) mix.sat = u.to1000(cmd.saturation, 0)
+    if (whiteP && cmd.kelvin !== undefined) mix.temp = u.kelvinToTemp(cmd.kelvin, minK, maxK)
+    ctx.mix = mix
+    return command(ctx, rgbOn, whiteOn)
+  },
+
+  /**
+   * State of one part (or both) for a master switch. Until DP 51 has been seen only "off" is
+   * certain: { on: false } without values, or null while switched on.
+   */
+  commonState (ctx, config, part = 'both') {
+    if (!ctx.mixKnown) return ctx.on ? null : { on: false }
+    const { rgbOn, whiteOn } = effective(ctx)
+    const [minK, maxK] = u.kelvinRange(config)
+    const m = ctx.mix
+    const rgb = { on: rgbOn, brightness: u.to100(m.rgbBri), hue: m.hue, saturation: u.to100(m.sat) }
+    const white = { on: whiteOn, brightness: u.to100(m.whiteBri), kelvin: u.tempToKelvin(m.temp, minK, maxK) }
+    if (part === 'rgb') return rgb
+    if (part === 'white') return white
+    const lit = rgbOn ? rgb : whiteOn ? white : rgb
+    return { on: rgbOn || whiteOn, brightness: lit.brightness, hue: rgb.hue, saturation: rgb.saturation, kelvin: white.kelvin }
+  },
+
   /** One output message payload per part; each is valid per-part input. */
   splitOutputs (norm) {
     return [{ part: 'rgb', payload: norm.rgb }, { part: 'white', payload: norm.white }]

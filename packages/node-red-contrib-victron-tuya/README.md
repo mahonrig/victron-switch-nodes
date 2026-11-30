@@ -103,6 +103,22 @@ msg.dps     = { '20': true, '51': '...' }   // raw data points
 msg.source  = 'device' | 'venus' | 'input'
 ```
 
+## Tuya Master Switch
+
+One switch on the GX that controls several Tuya Switch nodes at once, such as all the lights in a cabin.
+
+- **Control:** choose what the GX switch offers: *On/off*, *On/off + dimmer*, *+ RGB colour*, or *+ white
+  temperature (CCT)*. Each member gets what it supports: colour goes to colour lights, temperature to white lights.
+- **Devices:** add as many Tuya Switch nodes as you need. For RGB + white lights, choose *RGB + white*, *RGB only*
+  or *White only*.
+- **State:** the master is **on while any member is on**, counting only each member's selected part. One tap
+  switches everything off. Its brightness, colour and temperature on the GX show the first member that is on.
+- **One connection:** the master controls the lights through the member nodes, so no extra connection to the
+  lights is needed. To show only the master on the GX, set the members' *Show in* to *Hidden*.
+
+Input: `true`/`false`/`"toggle"` or `{ on, brightness, hue, saturation, kelvin, color }`. Output:
+`{ on, brightness, …, members: [{ name, part, on, online }] }` on every change.
+
 ## Migrating from node-red-contrib-tuya-devices + virtual switches
 
 Disable or delete the old tuya-devices nodes for this light, the two `victron-virtual-switch` nodes and

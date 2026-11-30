@@ -1,0 +1,153 @@
+<script type="text/javascript">
+  (function () {
+    const PART_LABELS = { both: 'RGB + white', rgb: 'RGB only', white: 'White only' }
+
+    function tuyaNodes () {
+      const list = []
+      RED.nodes.eachNode(function (n) {
+        if (n.type === 'victron-tuya') list.push(n)
+      })
+      return list.sort(function (a, b) { return String(a.name || a.id).localeCompare(String(b.name || b.id)) })
+    }
+
+    RED.nodes.registerType('victron-tuya-master', {
+      category: 'Victron Energy',
+      color: '#f7ab3e',
+      defaults: {
+        name: { value: '' },
+        mode: { value: 'toggle' },
+        members: { value: '[]' },
+        group: { value: 'Lighting' },
+        showUi: { value: 1 }
+      },
+      inputs: 1,
+      outputs: 1,
+      icon: 'font-awesome/fa-sitemap',
+      paletteLabel: 'Tuya Master Switch',
+      outputLabels: ['master state'],
+      label: function () {
+        let n = 0
+        try { n = JSON.parse(this.members || '[]').length } catch (e) {}
+        return this.name || `Tuya Master Switch (${n})`
+      },
+      oneditprepare: function () {
+        let current = []
+        try { current = JSON.parse(this.members || '[]') } catch (e) {}
+        const devices = tuyaNodes()
+
+        $('#node-input-members-container').css('min-height', '150px').css('min-width', '450px').editableList({
+          addButton: 'add device',
+          sortable: true,
+          removable: true,
+          addItem: function (row, index, data) {
+            const $node = $('<select>', { class: 'victron-tuya-master-node', style: 'width: 60%; margin-right: 8px' }).appendTo(row)
+            $node.append($('<option>').val('').text('Select a Tuya Switch…'))
+            devices.forEach(function (d) {
+              $node.append($('<option>').val(d.id).text(d.name || d.deviceId || d.id))
+            })
+            const $part = $('<select>', { class: 'victron-tuya-master-part', style: 'width: 35%' }).appendTo(row)
+            Object.keys(PART_LABELS).forEach(function (k) { $part.append($('<option>').val(k).text(PART_LABELS[k])) })
+            function partVisible () {
+              const d = devices.find(function (x) { return x.id === $node.val() })
+              $part.toggle(!!d && d.profile === 'dual-rgb-white-51')
+            }
+            $node.on('change', partVisible)
+            $node.val(data.node || '')
+            if (data.node && !$node.val()) { // referenced node no longer exists
+              $node.append($('<option>').val(data.node).text('(deleted node)'))
+              $node.val(data.node)
+            }
+            $part.val(data.part || 'both')
+            partVisible()
+          }
+        })
+        current.forEach(function (m) { $('#node-input-members-container').editableList('addItem', m) })
+        if (!devices.length) $('#victron-tuya-master-hint').show()
+      },
+      oneditsave: function () {
+        const list = []
+        $('#node-input-members-container').editableList('items').each(function () {
+          const nodeId = $(this).find('.victron-tuya-master-node').val()
+          const $part = $(this).find('.victron-tuya-master-part')
+          if (nodeId) list.push({ node: nodeId, part: $part.is(':visible') ? $part.val() : 'both' })
+        })
+        this.members = JSON.stringify(list)
+      },
+      oneditresize: function (size) {
+        const rows = $('#dialog-form>div:not(.node-input-members-row)')
+        let height = size.height
+        rows.each(function () { height -= $(this).outerHeight(true) })
+        $('#node-input-members-container').editableList('height', Math.max(150, height - 30))
+      }
+    })
+  })()
+</script>
+
+<script type="text/html" data-template-name="victron-tuya-master">
+  <div class="form-row">
+    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-input-name" placeholder="Switch name shown on the GX">
+  </div>
+  <div class="form-row">
+    <label for="node-input-mode"><i class="fa fa-sliders"></i> Control</label>
+    <select id="node-input-mode" style="width: 70%">
+      <option value="toggle">On/off</option>
+      <option value="dimmer">On/off + dimmer</option>
+      <option value="rgb">On/off + dimmer + RGB colour</option>
+      <option value="cct">On/off + dimmer + white temperature (CCT)</option>
+    </select>
+  </div>
+  <div class="form-row">
+    <label for="node-input-group"><i class="fa fa-object-group"></i> Group</label>
+    <input type="text" id="node-input-group" placeholder="Lighting">
+  </div>
+  <div class="form-row">
+    <label for="node-input-showUi"><i class="fa fa-eye"></i> Show in</label>
+    <select id="node-input-showUi">
+      <option value="1">All UIs</option>
+      <option value="2">Local UI only</option>
+      <option value="4">Remote UIs only (VRM)</option>
+      <option value="0">Hidden</option>
+    </select>
+  </div>
+  <div class="form-row node-input-members-row">
+    <label><i class="fa fa-list"></i> Devices</label>
+    <div id="victron-tuya-master-hint" class="form-tips" style="display: none">Add Tuya Switch nodes first; the master
+      controls them through their own connections.</div>
+    <ol id="node-input-members-container"></ol>
+  </div>
+  <input type="hidden" id="node-input-members">
+</script>
+
+<script type="text/html" data-help-name="victron-tuya-master">
+  <p>One switch on the Victron GX device that controls several <i>Tuya Switch</i> nodes at once.</p>
+
+  <h3>Setup</h3>
+  <ul>
+    <li><b>Control</b>: what the switch on the GX offers. <i>On/off</i> works with any device; the dimmer, RGB colour
+      and white temperature controls are applied to each member as far as it supports them.</li>
+    <li><b>Devices</b>: add as many Tuya Switch nodes as needed. For RGB + white lights choose whether the master
+      controls both parts, only the RGB part or only the white part.</li>
+  </ul>
+  <p>The master is <b>on while any member is on</b>, counting only the selected part (a "white only" member counts as
+    on only while its white light is on), so one tap switches everything off. Its brightness, colour and temperature
+    show the first member that is on.</p>
+  <p>The members keep their own switches on the GX. To show only the master, set a member's <i>Show in</i> to
+    <i>Hidden</i>. The master talks to the lights through the member nodes, so no extra connection to the lights is
+    needed.</p>
+
+  <h3>Inputs</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">boolean | string | object</span></dt>
+    <dd><code>true</code>/<code>false</code>/<code>1</code>/<code>0</code>/<code>"toggle"</code>, or
+      <code>{ on, brightness, hue, saturation, kelvin, color: "#rrggbb" }</code>, applied to every member.</dd>
+  </dl>
+
+  <h3>Outputs</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">object</span></dt>
+    <dd><code>{ on, brightness, hue?, saturation?, kelvin?, members: [{ name, part, on, online }] }</code></dd>
+    <dt>source <span class="property-type">string</span></dt>
+    <dd><code>"venus"</code>, <code>"input"</code> or <code>"member"</code> (a member changed by itself).</dd>
+  </dl>
+</script>
