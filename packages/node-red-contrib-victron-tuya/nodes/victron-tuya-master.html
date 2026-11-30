@@ -69,9 +69,13 @@
         $('#node-input-members-container').editableList('items').each(function () {
           const nodeId = $(this).find('.victron-tuya-master-node').val()
           const $part = $(this).find('.victron-tuya-master-part')
-          if (nodeId) list.push({ node: nodeId, part: $part.is(':visible') ? $part.val() : 'both' })
+          const member = nodeId && RED.nodes.node(nodeId)
+          const hasParts = !!member && member.profile === 'dual-rgb-white-51'
+          if (nodeId) list.push({ node: nodeId, part: hasParts ? $part.val() : 'both' })
         })
-        this.members = JSON.stringify(list)
+        // Node-RED reads every #node-input-<property> field *after* oneditsave and that value wins,
+        // so the list must go into the hidden field (setting this.members alone gets overwritten)
+        $('#node-input-members').val(JSON.stringify(list))
       },
       oneditresize: function (size) {
         const rows = $('#dialog-form>div:not(.node-input-members-row)')
