@@ -109,12 +109,15 @@ One switch on the GX that controls several Tuya Switch nodes at once, such as al
 
 - **Control:** choose what the GX switch offers: *On/off*, *On/off + dimmer*, *+ RGB colour*, or *+ white
   temperature (CCT)*. Each member gets what it supports: colour goes to colour lights, temperature to white lights.
-- **Devices:** add as many Tuya Switch nodes as you need. For RGB + white lights, choose *RGB + white*, *RGB only*
-  or *White only*.
+- **Devices:** add as many as you need, either **Tuya Switch nodes** or devices **from a Smart Life account** that
+  you never want to control on their own (enter their IP or press 🔍). For RGB + white lights, choose
+  *RGB + white*, *RGB only* or *White only*.
 - **State:** the master is **on while any member is on**, counting only each member's selected part. One tap
   switches everything off. Its brightness, colour and temperature on the GX show the first member that is on.
-- **One connection:** the master controls the lights through the member nodes, so no extra connection to the
-  lights is needed. To show only the master on the GX, set the members' *Show in* to *Hidden*.
+- **One connection:** many Tuya devices accept only one local connection, so the master always goes through a
+  device's Tuya Switch node when one is deployed. It connects to account devices itself only while they have no
+  node, and hands the connection over automatically if you add one later. To show only the master on the GX, set
+  the member nodes' *Show in* to *Hidden*.
 
 Input: `true`/`false`/`"toggle"` or `{ on, brightness, hue, saturation, kelvin, color }`. Output:
 `{ on, brightness, …, members: [{ name, part, on, online }] }` on every change.

@@ -1,13 +1,30 @@
 <script type="text/javascript">
   (function () {
     const PART_LABELS = { both: 'RGB + white', rgb: 'RGB only', white: 'White only' }
+    const DUAL = 'dual-rgb-white-51'
 
-    function tuyaNodes () {
+    function post (url, body) {
+      return $.ajax({ url, method: 'POST', contentType: 'application/json', data: JSON.stringify(body), dataType: 'json' })
+    }
+    function byName (a, b) { return String(a.name || a.id).localeCompare(String(b.name || b.id)) }
+
+    /** Tuya Switch nodes in the workspace. */
+    function switchNodes () {
       const list = []
-      RED.nodes.eachNode(function (n) {
-        if (n.type === 'victron-tuya') list.push(n)
+      RED.nodes.eachNode(function (n) { if (n.type === 'victron-tuya') list.push(n) })
+      return list.sort(byName)
+    }
+
+    /** Smart Life account config nodes with their devices. */
+    function accounts () {
+      const list = []
+      RED.nodes.eachConfig(function (n) {
+        if (n.type !== 'victron-tuya-account') return
+        let devices = []
+        try { devices = JSON.parse(n.devices || '[]') } catch (e) {}
+        list.push({ id: n.id, name: n.name || 'Smart Life account', devices })
       })
-      return list.sort(function (a, b) { return String(a.name || a.id).localeCompare(String(b.name || b.id)) })
+      return list.sort(byName)
     }
 
     RED.nodes.registerType('victron-tuya-master', {
@@ -33,45 +50,140 @@
       oneditprepare: function () {
         let current = []
         try { current = JSON.parse(this.members || '[]') } catch (e) {}
-        const devices = tuyaNodes()
+        const nodes = switchNodes()
+        const accts = accounts()
+        const nodeForDevice = function (deviceId) {
+          return nodes.find(function (n) { return n.deviceId === deviceId }) || null
+        }
 
-        $('#node-input-members-container').css('min-height', '150px').css('min-width', '450px').editableList({
+        $('#node-input-members-container').css('min-height', '150px').css('min-width', '480px').editableList({
           addButton: 'add device',
           sortable: true,
           removable: true,
           addItem: function (row, index, data) {
-            const $node = $('<select>', { class: 'victron-tuya-master-node', style: 'width: 60%; margin-right: 8px' }).appendTo(row)
-            $node.append($('<option>').val('').text('Select a Tuya Switch…'))
-            devices.forEach(function (d) {
-              $node.append($('<option>').val(d.id).text(d.name || d.deviceId || d.id))
-            })
-            const $part = $('<select>', { class: 'victron-tuya-master-part', style: 'width: 35%' }).appendTo(row)
+            const $line1 = $('<div>').appendTo(row)
+            const $sel = $('<select>', { class: 'victron-tuya-master-device', style: 'width: 60%; margin-right: 8px' }).appendTo($line1)
+            const $part = $('<select>', { class: 'victron-tuya-master-part', style: 'width: 35%' }).appendTo($line1)
             Object.keys(PART_LABELS).forEach(function (k) { $part.append($('<option>').val(k).text(PART_LABELS[k])) })
-            function partVisible () {
-              const d = devices.find(function (x) { return x.id === $node.val() })
-              $part.toggle(!!d && d.profile === 'dual-rgb-white-51')
+            const $line2 = $('<div>', { style: 'margin-top: 4px' }).appendTo(row)
+            const $ip = $('<input>', { type: 'text', class: 'victron-tuya-master-ip', placeholder: 'IP address', style: 'width: 40%; margin-right: 4px' }).appendTo($line2)
+            const $find = $('<button>', { type: 'button', class: 'red-ui-button', title: 'Find on LAN' }).html('<i class="fa fa-search"></i>').appendTo($line2)
+            const $note = $('<span>', { style: 'margin-left: 8px; font-size: 0.85em; opacity: 0.8' }).appendTo($line2)
+
+            $sel.append($('<option>').val('').text('Select a device…'))
+            if (nodes.length) {
+              const $g = $('<optgroup>', { label: 'Tuya Switch nodes' }).appendTo($sel)
+              nodes.forEach(function (n) { $g.append($('<option>').val('node:' + n.id).text(n.name || n.deviceId || n.id)) })
             }
-            $node.on('change', partVisible)
-            $node.val(data.node || '')
-            if (data.node && !$node.val()) { // referenced node no longer exists
-              $node.append($('<option>').val(data.node).text('(deleted node)'))
-              $node.val(data.node)
+            accts.forEach(function (a) {
+              if (!a.devices.length) return
+              const $g = $('<optgroup>', { label: 'From account "' + a.name + '"' }).appendTo($sel)
+              a.devices.forEach(function (d) {
+                $g.append($('<option>').val('acct:' + a.id + ':' + d.id).text(d.name || d.id))
+              })
+            })
+
+            function selected () {
+              const v = $sel.val() || ''
+              if (v.indexOf('node:') === 0) return { kind: 'node', node: RED.nodes.node(v.slice(5)) }
+              if (v.indexOf('acct:') === 0) {
+                const rest = v.slice(5)
+                const i = rest.indexOf(':')
+                const acct = accts.find(function (a) { return a.id === rest.slice(0, i) })
+                const dev = acct && acct.devices.find(function (d) { return d.id === rest.slice(i + 1) })
+                return { kind: 'account', accountId: rest.slice(0, i), device: dev || { id: rest.slice(i + 1) } }
+              }
+              return { kind: '' }
+            }
+            function refresh () {
+              const s = selected()
+              const profile = s.kind === 'node' ? (s.node && s.node.profile) : row.data('profile')
+              $part.toggle(profile === DUAL)
+              $line2.toggle(s.kind === 'account')
+              if (s.kind === 'account') {
+                const n = nodeForDevice(s.device.id)
+                $note.text(n ? 'Uses the Tuya Switch node "' + (n.name || n.id) + '" while it is deployed.' : 'The master connects to it directly.')
+              }
+            }
+            $sel.on('change', function () {
+              const s = selected()
+              if (s.kind === 'account') {
+                const d = s.device
+                row.data('name', d.name || d.id)
+                row.data('dpIds', d.dpIds || [])
+                row.data('category', d.category || '')
+                row.data('profile', '')
+                if (d.dpIds && d.dpIds.length) {
+                  post('victron-tuya/detect', { category: d.category, dpIds: d.dpIds }).done(function (r) {
+                    row.data('profile', r.profile || '')
+                    refresh()
+                  })
+                }
+              }
+              refresh()
+            })
+            $find.on('click', function () {
+              const s = selected()
+              if (s.kind !== 'account') return
+              $note.text('Listening for the device (6 s)…')
+              $.getJSON('victron-tuya/discover').done(function (r) {
+                const me = r.devices.find(function (d) { return d.id === s.device.id })
+                if (me) {
+                  $ip.val(me.ip)
+                  $note.text('Found at ' + me.ip + '.')
+                } else {
+                  $note.text('Not found; enter the IP (e.g. from your router).')
+                }
+              }).fail(function () { $note.text('Search failed; enter the IP.') })
+            })
+
+            // restore a saved row
+            if (data.node) {
+              $sel.val('node:' + data.node)
+              if (!$sel.val()) $sel.append($('<option>').val('node:' + data.node).text('(deleted node)')).val('node:' + data.node)
+            } else if (data.account && data.deviceId) {
+              const v = 'acct:' + data.account + ':' + data.deviceId
+              $sel.val(v)
+              if (!$sel.val()) $sel.append($('<option>').val(v).text((data.name || data.deviceId) + ' (not in an account)')).val(v)
+              row.data('name', data.name || '')
+              row.data('dpIds', data.dpIds || [])
+              row.data('category', data.category || '')
+              row.data('profile', data.profile || '')
+              $ip.val(data.ip || '')
             }
             $part.val(data.part || 'both')
-            partVisible()
+            refresh()
           }
         })
         current.forEach(function (m) { $('#node-input-members-container').editableList('addItem', m) })
-        if (!devices.length) $('#victron-tuya-master-hint').show()
+        if (!nodes.length && !accts.some(function (a) { return a.devices.length })) $('#victron-tuya-master-hint').show()
       },
       oneditsave: function () {
         const list = []
         $('#node-input-members-container').editableList('items').each(function () {
-          const nodeId = $(this).find('.victron-tuya-master-node').val()
-          const $part = $(this).find('.victron-tuya-master-part')
-          const member = nodeId && RED.nodes.node(nodeId)
-          const hasParts = !!member && member.profile === 'dual-rgb-white-51'
-          if (nodeId) list.push({ node: nodeId, part: hasParts ? $part.val() : 'both' })
+          const row = $(this)
+          const v = row.find('.victron-tuya-master-device').val() || ''
+          const partSel = row.find('.victron-tuya-master-part').val()
+          if (v.indexOf('node:') === 0) {
+            const n = RED.nodes.node(v.slice(5))
+            list.push({ node: v.slice(5), part: n && n.profile === DUAL ? partSel : 'both' })
+          } else if (v.indexOf('acct:') === 0) {
+            const rest = v.slice(5)
+            const i = rest.indexOf(':')
+            const profile = row.data('profile') || ''
+            list.push({
+              account: rest.slice(0, i),
+              deviceId: rest.slice(i + 1),
+              name: row.data('name') || '',
+              ip: row.find('.victron-tuya-master-ip').val().trim(),
+              port: 6668,
+              version: 'auto',
+              profile,
+              dpIds: row.data('dpIds') || [],
+              category: row.data('category') || '',
+              part: profile === DUAL ? partSel : 'both'
+            })
+          }
         })
         // Node-RED reads every #node-input-<property> field *after* oneditsave and that value wins,
         // so the list must go into the hidden field (setting this.members alone gets overwritten)
@@ -116,8 +228,8 @@
   </div>
   <div class="form-row node-input-members-row">
     <label><i class="fa fa-list"></i> Devices</label>
-    <div id="victron-tuya-master-hint" class="form-tips" style="display: none">Add Tuya Switch nodes first; the master
-      controls them through their own connections.</div>
+    <div id="victron-tuya-master-hint" class="form-tips" style="display: none">Add Tuya Switch nodes, or a Smart Life
+      account (via a Tuya Switch node's <i>Account</i> field), first.</div>
     <ol id="node-input-members-container"></ol>
   </div>
   <input type="hidden" id="node-input-members">
@@ -130,15 +242,18 @@
   <ul>
     <li><b>Control</b>: what the switch on the GX offers. <i>On/off</i> works with any device; the dimmer, RGB colour
       and white temperature controls are applied to each member as far as it supports them.</li>
-    <li><b>Devices</b>: add as many Tuya Switch nodes as needed. For RGB + white lights choose whether the master
-      controls both parts, only the RGB part or only the white part.</li>
+    <li><b>Devices</b>: add as many as needed, either <b>Tuya Switch nodes</b> or devices <b>from a Smart Life
+      account</b> that have no node of their own (enter their IP, or press 🔍). For RGB + white lights choose whether
+      the master controls both parts, only the RGB part or only the white part.</li>
   </ul>
   <p>The master is <b>on while any member is on</b>, counting only the selected part (a "white only" member counts as
     on only while its white light is on), so one tap switches everything off. Its brightness, colour and temperature
     show the first member that is on.</p>
-  <p>The members keep their own switches on the GX. To show only the master, set a member's <i>Show in</i> to
-    <i>Hidden</i>. The master talks to the lights through the member nodes, so no extra connection to the lights is
-    needed.</p>
+  <p>Many Tuya devices accept only one local connection, so the master always uses a device's Tuya Switch node when
+    one is deployed, and connects to account devices itself only while they have no node. If you add a Tuya Switch node
+    for such a device later, the master hands its connection over automatically.</p>
+  <p>Members that are Tuya Switch nodes keep their own switches on the GX; to show only the master, set their
+    <i>Show in</i> to <i>Hidden</i>.</p>
 
   <h3>Inputs</h3>
   <dl class="message-properties">

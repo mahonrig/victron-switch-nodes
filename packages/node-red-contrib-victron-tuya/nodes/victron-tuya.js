@@ -14,6 +14,7 @@ const cloud = require('../lib/cloud-login')
 const { LoginFlow } = require('../lib/login-flow')
 const { Account } = require('../lib/account')
 const members = require('../lib/members')
+const { directByDevice } = require('../lib/direct-member')
 
 const PASSWORD_PLACEHOLDER = '__PWRD__'
 
@@ -168,6 +169,7 @@ module.exports = function (RED) {
     // available to Tuya Master Switch nodes, which control it through this node's connection
     const member = {
       name,
+      deviceId: config.deviceId,
       profileId: profile.id,
       parts: profile.parts || null,
       online: () => bridge.online,
@@ -260,7 +262,8 @@ module.exports = function (RED) {
     }
     if (!key) return fail(res, new Error(accountId ? 'This device is not in the account (or the account is not deployed and was not refreshed in this editor). Refresh the account from Smart Life.' : 'Enter the local key'))
     // the device may accept only one local connection: reuse the deployed node's
-    const live = running.get(deviceId)
+    // …or a Tuya Master Switch's own connection to it
+    const live = running.get(deviceId) || directByDevice.get(deviceId)
     if (live && live.client.connected && Object.keys(live.client.dps).length) {
       return res.json({ version: live.client.activeVersion, dps: live.client.dps, ...suggest(category, live.client.dps, specDpIds), fromRunningNode: true })
     }
