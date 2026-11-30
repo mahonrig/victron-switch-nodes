@@ -48,6 +48,8 @@
         return this.name || `Tuya Master Switch (${n})`
       },
       oneditprepare: function () {
+        const editing = this
+        editing._rowsReady = false
         let profiles = []
         let current = []
         try { current = JSON.parse(this.members || '[]') } catch (e) {}
@@ -71,7 +73,11 @@
             const $find = $('<button>', { type: 'button', class: 'red-ui-button', title: 'Find on LAN' }).html('<i class="fa fa-search"></i>').appendTo($line2)
             const $profile = $('<select>', { class: 'victron-tuya-master-profile', style: 'width: 40%; margin-left: 8px' }).appendTo($line2)
             $profile.append($('<option>').val('').text('Detect type'))
-            const $note = $('<div>', { style: 'margin-top: 2px; font-size: 0.85em; opacity: 0.8' }).appendTo($line2)
+            const $info = $('<div>', { style: 'margin-top: 2px; font-size: 0.85em; opacity: 0.8' }).appendTo($line2)
+            const $how = $('<div>').appendTo($info) // how the master reaches the device
+            const $type = $('<div>').appendTo($info) // detected type / problems
+            const $retry = $('<button>', { type: 'button', class: 'red-ui-button red-ui-button-small', style: 'margin-top: 2px; display: none' })
+              .html('<i class="fa fa-refresh"></i> Retry').appendTo($info)
             function fillProfiles () {
               const keep = $profile.val()
               $profile.find('option:not(:first)').remove()
@@ -115,15 +121,12 @@
               $line2.toggle(s.kind === 'account')
               if (s.kind === 'account') {
                 const n = nodeForDevice(s.device.id)
-                const how = n ? 'Uses the Tuya Switch node "' + (n.name || n.id) + '" while it is deployed.' : 'The master connects to it directly.'
+                $how.text(n ? 'Uses the Tuya Switch node "' + (n.name || n.id) + '" while it is deployed.' : 'The master connects to it directly.')
                 const p = profiles.find(function (x) { return x.id === effectiveProfile() })
-                $note.text(how + (row.data('detected') ? ' ' + row.data('detected') : (p ? ' Type: ' + p.label + '.' : '')))
-                if (row.data('retry')) {
-                  $('<a>', { href: '#', style: 'margin-left: 6px' }).text('Retry').on('click', function (e) {
-                    e.preventDefault()
-                    probe()
-                  }).appendTo($note)
-                }
+                const manual = !!$profile.val()
+                $type.text(manual ? 'Type chosen by hand: ' + (p ? p.label : $profile.val()) + '.'
+                  : row.data('detected') || (p ? 'Type: ' + p.label + '.' : ''))
+                $retry.toggle(!!row.data('retry') && !manual)
               }
             }
             /**
@@ -151,11 +154,10 @@
               }).done(function (r) {
                 row.data('profile', r.profile || row.data('profile') || '')
                 row.data('dpIds', r.dpIds || row.data('dpIds'))
-                const p = profiles.find(function (x) { return x.id === r.profile })
-                row.data('detected', p
-                  ? 'Detected: ' + p.label + ' (protocol ' + r.version + ').'
-                  : "Couldn't detect the type. The light reported DPs " + (r.liveDpIds.join(', ') || 'none') + '. Retry, or choose a type.')
-                row.data('retry', !p)
+                row.data('detected', r.profile
+                  ? 'Detected: ' + (r.profileLabel || r.profile) + ' (protocol ' + r.version + ').'
+                  : "Couldn't detect the type (the light reported DPs " + ((r.liveDpIds || []).join(', ') || 'none') + '). Retry, or choose a type.')
+                row.data('retry', !r.profile)
                 refresh()
               }).fail(function (xhr) {
                 row.data('detected', 'Could not reach the light: ' + ((xhr.responseJSON && xhr.responseJSON.error) || 'request failed'))
@@ -163,6 +165,7 @@
                 refresh()
               })
             }
+            $retry.on('click', probe)
             $ip.on('change', probe)
             $profile.on('change', refresh)
             $sel.on('change', function () {
@@ -188,16 +191,16 @@
             $find.on('click', function () {
               const s = selected()
               if (s.kind !== 'account') return
-              $note.text('Listening for the device (6 s)…')
+              $type.text('Listening for the device (6 s)…')
               $.getJSON('victron-tuya/discover').done(function (r) {
                 const me = r.devices.find(function (d) { return d.id === s.device.id })
                 if (me) {
                   $ip.val(me.ip)
                   probe()
                 } else {
-                  $note.text('Not found; enter the IP (e.g. from your router).')
+                  $type.text('Not found; enter the IP (e.g. from your router).')
                 }
-              }).fail(function () { $note.text('Search failed; enter the IP.') })
+              }).fail(function () { $type.text('Search failed; enter the IP.') })
             })
 
             // restore a saved row
@@ -221,17 +224,26 @@
             if (data.account && data.ip && !data.profileManual) probe()
           }
         })
-        current.forEach(function (m) { $('#node-input-members-container').editableList('addItem', m) })
+        // the type list must be loaded before the rows are built: a saved manual type can only be
+        // selected once its option exists
         $.getJSON('victron-tuya/profiles').done(function (list) {
           profiles = list
+        }).always(function () {
           $('#node-input-members-container').editableList('items').each(function () {
             const fill = $(this).data('fillProfiles')
-            if (fill) fill()
+            if (fill) fill() // rows added with "add device" while loading
           })
+          current.forEach(function (m) { $('#node-input-members-container').editableList('addItem', m) })
+          editing._rowsReady = true
         })
         if (!nodes.length && !accts.some(function (a) { return a.devices.length })) $('#victron-tuya-master-hint').show()
       },
       oneditsave: function () {
+        if (!this._rowsReady) {
+          // closed before the saved rows were shown: keep the list as it was
+          $('#node-input-members').val(this.members || '[]')
+          return
+        }
         const list = []
         $('#node-input-members-container').editableList('items').each(function () {
           const row = $(this)

@@ -239,7 +239,7 @@ module.exports = function (RED) {
     const dpIds = [...new Set([...live, ...spec])].sort((a, b) => a - b)
     const values = { ...Object.fromEntries(dpIds.map(k => [k, undefined])), ...(liveDps || {}) }
     const best = detectProfile(category, values)
-    return { dpIds, liveDpIds: live, specDpIds: spec, profile: best ? best.profile.id : null }
+    return { dpIds, liveDpIds: live, specDpIds: spec, profile: best ? best.profile.id : null, profileLabel: best ? best.profile.label : null }
   }
 
   RED.httpAdmin.post('/victron-tuya/detect', perm, (req, res) => {

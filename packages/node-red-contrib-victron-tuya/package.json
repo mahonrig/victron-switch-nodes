@@ -1,6 +1,6 @@
 {
   "name": "node-red-contrib-victron-tuya",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Expose Tuya Wi-Fi lights as Victron Venus OS switches with two-way sync, controlled locally (no cloud)",
   "license": "MIT",
   "keywords": [
