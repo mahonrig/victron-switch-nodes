@@ -48,6 +48,7 @@
         return this.name || `Tuya Master Switch (${n})`
       },
       oneditprepare: function () {
+        let profiles = []
         let current = []
         try { current = JSON.parse(this.members || '[]') } catch (e) {}
         const nodes = switchNodes()
@@ -68,7 +69,19 @@
             const $line2 = $('<div>', { style: 'margin-top: 4px' }).appendTo(row)
             const $ip = $('<input>', { type: 'text', class: 'victron-tuya-master-ip', placeholder: 'IP address', style: 'width: 40%; margin-right: 4px' }).appendTo($line2)
             const $find = $('<button>', { type: 'button', class: 'red-ui-button', title: 'Find on LAN' }).html('<i class="fa fa-search"></i>').appendTo($line2)
-            const $note = $('<span>', { style: 'margin-left: 8px; font-size: 0.85em; opacity: 0.8' }).appendTo($line2)
+            const $profile = $('<select>', { class: 'victron-tuya-master-profile', style: 'width: 40%; margin-left: 8px' }).appendTo($line2)
+            $profile.append($('<option>').val('').text('Detect type'))
+            const $note = $('<div>', { style: 'margin-top: 2px; font-size: 0.85em; opacity: 0.8' }).appendTo($line2)
+            function fillProfiles () {
+              const keep = $profile.val()
+              $profile.find('option:not(:first)').remove()
+              profiles.forEach(function (p) { $profile.append($('<option>').val(p.id).text(p.label)) })
+              $profile.val(keep || '')
+            }
+            fillProfiles()
+            row.data('fillProfiles', fillProfiles)
+            /** the profile in use: chosen by hand, else detected */
+            function effectiveProfile () { return $profile.val() || row.data('profile') || '' }
 
             $sel.append($('<option>').val('').text('Select a device…'))
             if (nodes.length) {
@@ -97,14 +110,50 @@
             }
             function refresh () {
               const s = selected()
-              const profile = s.kind === 'node' ? (s.node && s.node.profile) : row.data('profile')
+              const profile = s.kind === 'node' ? (s.node && s.node.profile) : effectiveProfile()
               $part.toggle(profile === DUAL)
               $line2.toggle(s.kind === 'account')
               if (s.kind === 'account') {
                 const n = nodeForDevice(s.device.id)
-                $note.text(n ? 'Uses the Tuya Switch node "' + (n.name || n.id) + '" while it is deployed.' : 'The master connects to it directly.')
+                const how = n ? 'Uses the Tuya Switch node "' + (n.name || n.id) + '" while it is deployed.' : 'The master connects to it directly.'
+                const p = profiles.find(function (x) { return x.id === effectiveProfile() })
+                $note.text(how + (row.data('detected') ? ' ' + row.data('detected') : (p ? ' Type: ' + p.label + '.' : '')))
               }
             }
+            /**
+             * Ask the light itself (like the Tuya Switch node's Test): the cloud's data point list can
+             * miss DPs, e.g. DP 51 of the RGB + white lights. Reuses a running connection if there is one.
+             */
+            function probe () {
+              const s = selected()
+              const ip = $ip.val().trim()
+              if (s.kind !== 'account' || !ip) return
+              const acctNode = RED.nodes.node(s.accountId)
+              const pending = acctNode && acctNode.credentials && acctNode.credentials.keys
+              row.data('detected', 'Checking the light…')
+              refresh()
+              post('victron-tuya/probe', {
+                accountId: s.accountId,
+                accountKeys: pending && pending !== '__PWRD__' ? pending : undefined,
+                deviceId: s.device.id,
+                ip,
+                port: 6668,
+                version: 'auto',
+                category: row.data('category'),
+                specDpIds: row.data('dpIds') || []
+              }).done(function (r) {
+                row.data('profile', r.profile || row.data('profile') || '')
+                row.data('dpIds', r.dpIds || row.data('dpIds'))
+                const p = profiles.find(function (x) { return x.id === r.profile })
+                row.data('detected', 'Detected: ' + (p ? p.label : 'unknown type, choose one') + ' (protocol ' + r.version + ').')
+                refresh()
+              }).fail(function (xhr) {
+                row.data('detected', 'Could not reach the light: ' + ((xhr.responseJSON && xhr.responseJSON.error) || 'request failed'))
+                refresh()
+              })
+            }
+            $ip.on('change', probe)
+            $profile.on('change', refresh)
             $sel.on('change', function () {
               const s = selected()
               if (s.kind === 'account') {
@@ -113,12 +162,15 @@
                 row.data('dpIds', d.dpIds || [])
                 row.data('category', d.category || '')
                 row.data('profile', '')
+                row.data('detected', '')
+                $profile.val('')
                 if (d.dpIds && d.dpIds.length) {
                   post('victron-tuya/detect', { category: d.category, dpIds: d.dpIds }).done(function (r) {
-                    row.data('profile', r.profile || '')
+                    if (!row.data('detected')) row.data('profile', r.profile || '')
                     refresh()
                   })
                 }
+                probe()
               }
               refresh()
             })
@@ -130,7 +182,7 @@
                 const me = r.devices.find(function (d) { return d.id === s.device.id })
                 if (me) {
                   $ip.val(me.ip)
-                  $note.text('Found at ' + me.ip + '.')
+                  probe()
                 } else {
                   $note.text('Not found; enter the IP (e.g. from your router).')
                 }
@@ -150,12 +202,22 @@
               row.data('category', data.category || '')
               row.data('profile', data.profile || '')
               $ip.val(data.ip || '')
+              if (data.profileManual) $profile.val(data.profile || '')
             }
             $part.val(data.part || 'both')
             refresh()
+            // saved rows are checked against the light again, so a wrong detected type gets fixed
+            if (data.account && data.ip && !data.profileManual) probe()
           }
         })
         current.forEach(function (m) { $('#node-input-members-container').editableList('addItem', m) })
+        $.getJSON('victron-tuya/profiles').done(function (list) {
+          profiles = list
+          $('#node-input-members-container').editableList('items').each(function () {
+            const fill = $(this).data('fillProfiles')
+            if (fill) fill()
+          })
+        })
         if (!nodes.length && !accts.some(function (a) { return a.devices.length })) $('#victron-tuya-master-hint').show()
       },
       oneditsave: function () {
@@ -170,7 +232,8 @@
           } else if (v.indexOf('acct:') === 0) {
             const rest = v.slice(5)
             const i = rest.indexOf(':')
-            const profile = row.data('profile') || ''
+            const manual = row.find('.victron-tuya-master-profile').val() || ''
+            const profile = manual || row.data('profile') || ''
             list.push({
               account: rest.slice(0, i),
               deviceId: rest.slice(i + 1),
@@ -181,6 +244,7 @@
               profile,
               dpIds: row.data('dpIds') || [],
               category: row.data('category') || '',
+              profileManual: !!manual,
               part: profile === DUAL ? partSel : 'both'
             })
           }

@@ -171,3 +171,41 @@ test('mixed master: a switch-node member and an account member', async () => {
   expect(galley.sockets.size).toBe(1)
   expect(deck.sockets.size).toBe(1)
 })
+
+describe('profile correction for account devices', () => {
+  // like the real galley light: cloud list and query reply without DP 51
+  const galleyDps = { 20: true, 21: 'white', 22: 300, 23: 1000, 24: '007803e801f4', 51: dual.encode51({ mode: 7, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 1000 }) }
+  const savedAsStandard = { name: 'Galley', profile: 'standard-light', dpIds: ['20', '21', '22', '23', '24'], category: 'xdd', part: 'white' }
+
+  async function galleyLight () {
+    const fake = await createFakeTuyaDevice({ id: 'devGALLEY', localKey: KEY_A, dps: galleyDps, queryOmits: ['51'] }).listen()
+    cleanups.push(() => fake.close())
+    return fake
+  }
+
+  test('a light saved as "standard" that reports DP 51 is switched to the RGB + white profile', async () => {
+    const galley = await galleyLight()
+    const registry = new TuyaMemberRegistry()
+    const warnings = []
+    const { set, gx } = await master(registry, 'toggle', [accountRow(galley, savedAsStandard)], { acct: account({ devGALLEY: KEY_A }) })
+    set.on('warning', w => warnings.push(w))
+    await waitFor(() => set.list()[0]?.online && set.direct.get(0).profile.id === 'dual-rgb-white-51')
+    expect(warnings.join()).toMatch(/Galley: detected RGB \+ white light/)
+    await waitFor(() => set.list()[0].state()?.on === true)
+
+    // "white only" now really means the white part: off leaves the RGB part on
+    gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 0)
+    await waitFor(() => dual.decode51(galley.dps['51']).mode === 6)
+    expect(galley.dps['20']).toBe(true)
+    expect(galley.sockets.size).toBe(1)
+  })
+
+  test('a profile chosen by hand is kept', async () => {
+    const galley = await galleyLight()
+    const registry = new TuyaMemberRegistry()
+    const { set } = await master(registry, 'toggle', [accountRow(galley, { ...savedAsStandard, profileManual: true })], { acct: account({ devGALLEY: KEY_A }) })
+    await waitFor(() => set.list()[0]?.online)
+    await sleep(300)
+    expect(set.direct.get(0).profile.id).toBe('standard-light')
+  })
+})

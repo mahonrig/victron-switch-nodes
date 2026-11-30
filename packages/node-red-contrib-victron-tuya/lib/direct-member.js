@@ -8,7 +8,7 @@
 const { EventEmitter } = require('events')
 const { TuyaClient } = require('./tuya-client')
 const { TuyaVenusBridge } = require('./bridge')
-const { getProfile, detectProfile } = require('./profiles')
+const { getProfile, detectProfile, allSignatureDps } = require('./profiles')
 
 /** Stands in for a SwitchDevice: nothing is published on D-Bus. */
 const NULL_DEVICE = {
@@ -37,6 +37,44 @@ class DirectMember extends EventEmitter {
     this.running = false
     this.client = null
     this.bridge = null
+    this.profile = null
+  }
+
+  _makeBridge (profile) {
+    const e = this.entry
+    const bridge = new TuyaVenusBridge({
+      device: NULL_DEVICE,
+      client: this.client,
+      profile,
+      config: { name: this.name, dpIds: e.dpIds || [] },
+      settleMs: this.deps.settleMs ?? 750
+    })
+    bridge.on('state', () => this.emit('change'))
+    bridge.on('online', () => this.emit('change'))
+    bridge.on('warning', msg => this.emit('warning', msg))
+    return bridge
+  }
+
+  /**
+   * The profile saved in the master may come from the cloud's data point list, which can miss
+   * DPs (the RGB + white lights' DP 51). Unless it was chosen by hand, re-detect from what the
+   * light itself reports, and switch profile on the same connection.
+   */
+  _checkProfile (fullDps) {
+    if (this.entry.profileManual || !this.running) return
+    const values = { ...Object.fromEntries((this.entry.dpIds || []).map(k => [k, undefined])), ...fullDps }
+    const best = detectProfile(this.entry.category, values)
+    if (!best || best.profile.id === this.profile.id) return
+    this.emit('warning', `${this.name}: detected ${best.profile.label}, using it instead of ${this.profile.label}. Open the master to choose the RGB/white part.`)
+    this.bridge.stop()
+    this.profile = best.profile
+    this.bridge = this._makeBridge(best.profile)
+    this.bridge.start() // the client keeps running: no reconnect
+    if (this.client.connected) {
+      this.bridge._onConnected(this.client.activeVersion)
+      this.bridge._onDps({ ...this.client.dps })
+    }
+    this.emit('change')
   }
 
   /** Open the connection. Returns false (with this.error set) if it can't. */
@@ -67,7 +105,8 @@ class DirectMember extends EventEmitter {
         ip: e.ip,
         port: Number(e.port) || 6668,
         version: e.version || 'auto',
-        ensureDps: profile.signatureDps,
+        // ask for every profile's identifying DPs unless the profile was chosen by hand
+        ensureDps: e.profileManual ? profile.signatureDps : allSignatureDps(),
         ...(this.deps.clientOptions || {})
       })
     } catch (err) {
@@ -75,17 +114,10 @@ class DirectMember extends EventEmitter {
       this.emit('change')
       return false
     }
-    this.bridge = new TuyaVenusBridge({
-      device: NULL_DEVICE,
-      client: this.client,
-      profile,
-      config: { name: this.name, dpIds: e.dpIds || [] },
-      settleMs: this.deps.settleMs ?? 750
-    })
-    this.bridge.on('state', () => this.emit('change'))
-    this.bridge.on('online', () => this.emit('change'))
-    this.bridge.on('warning', msg => this.emit('warning', msg))
+    this.profile = profile
+    this.bridge = this._makeBridge(profile)
     this.client.on('error', () => {}) // reported as offline
+    this.client.on('dps', (changed, full) => this._checkProfile(full))
     this.bridge.start()
     this.running = true
     directByDevice.set(e.deviceId, this)
@@ -102,6 +134,7 @@ class DirectMember extends EventEmitter {
     if (directByDevice.get(this.deviceId) === this) directByDevice.delete(this.deviceId)
     this.bridge = null
     this.client = null
+    this.profile = null
     this.emit('change')
   }
 

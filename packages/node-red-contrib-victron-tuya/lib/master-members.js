@@ -30,6 +30,7 @@ function normaliseEntries (list) {
         profile: m.profile || '',
         dpIds: Array.isArray(m.dpIds) ? m.dpIds.map(String) : [],
         category: m.category || '',
+        profileManual: !!m.profileManual,
         part
       }
     }
