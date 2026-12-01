@@ -169,8 +169,8 @@
                 accountKeys: pending && pending !== '__PWRD__' ? pending : undefined,
                 deviceId: s.device.id,
                 ip,
-                port: 6668,
-                version: 'auto',
+                port: row.data('port') || 6668,
+                version: row.data('version') || 'auto',
                 category: row.data('category'),
                 specDpIds: row.data('dpIds') || []
               }).done(function (r) {
@@ -195,6 +195,8 @@
               if (s.kind === 'account') {
                 const d = s.device
                 row.data('name', d.name || d.id)
+                row.data('port', 6668)
+                row.data('version', 'auto')
                 row.data('dpIds', d.dpIds || [])
                 row.data('category', d.category || '')
                 row.data('profile', '')
@@ -234,6 +236,8 @@
               $sel.val(v)
               if (!$sel.val()) $sel.append($('<option>').val(v).text((data.name || data.deviceId) + ' (not in an account)')).val(v)
               row.data('name', data.name || '')
+              row.data('port', Number(data.port) || 6668)
+              row.data('version', data.version || 'auto')
               row.data('dpIds', data.dpIds || [])
               row.data('category', data.category || '')
               row.data('profile', data.profile || '')
@@ -288,8 +292,8 @@
               deviceId: rest.slice(i + 1),
               name: row.data('name') || '',
               ip: row.find('.victron-tuya-master-ip').val().trim(),
-              port: 6668,
-              version: 'auto',
+              port: Number(row.data('port')) || 6668,
+              version: row.data('version') || 'auto',
               profile,
               dpIds: row.data('dpIds') || [],
               category: row.data('category') || '',
