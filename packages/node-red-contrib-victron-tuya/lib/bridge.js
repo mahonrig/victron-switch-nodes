@@ -25,13 +25,16 @@ function nearlyEqual (a, b, key) {
 }
 
 class TuyaVenusBridge extends EventEmitter {
-  constructor ({ device, client, profile, config = {}, settleMs = 750 }) {
+  constructor ({ device, client, profile, config = {}, settleMs = 750, commandWaitMs = 5000 }) {
     super()
     this.device = device
     this.client = client
     this.profile = profile
     this.config = config
     this.settleMs = settleMs
+    this.commandWaitMs = commandWaitMs
+    this._queued = [] // commands waiting for the device's state (see _whenReady)
+    this._queueTimer = null
     this.ctx = profile.createContext()
     this.outputKeys = profile.outputs(config).map(o => o.key)
     if (typeof profile.seed === 'function') {
@@ -68,6 +71,8 @@ class TuyaVenusBridge extends EventEmitter {
 
   stop () {
     clearTimeout(this._settleTimer)
+    clearTimeout(this._queueTimer)
+    this._queued = []
     this.client.removeListener('dps', this._handlers.dps)
     this.client.removeListener('connected', this._handlers.connected)
     this.client.removeListener('disconnected', this._handlers.disconnected)
@@ -117,6 +122,42 @@ class TuyaVenusBridge extends EventEmitter {
       if (this.online) this._safe(() => this.device.setOnline(key, true))
     }
     this._emitOutput()
+    if (this._queued.length && this._readyForCommands()) this._flushQueued()
+  }
+
+  // ---- commands wait for the device's state ------------------------------------
+  // A command is built from the profile's context (e.g. the dual light sends its whole DP 51), so
+  // before the device has reported its state it would be built from defaults and overwrite the
+  // device's real settings. Until then commands are held, the device is asked for its state, and
+  // they are built and sent once it arrives (or after commandWaitMs at the latest).
+
+  _readyForCommands () {
+    return this.haveState && (typeof this.profile.commandReady !== 'function' || this.profile.commandReady(this.ctx))
+  }
+
+  _whenReady (build, source) {
+    if (this._readyForCommands()) return this._send(build(), source)
+    this._queued.push({ build, source })
+    if (!this._queueTimer) {
+      if (this.client.connected && typeof this.client.requestDps === 'function') {
+        this.client.requestDps(this.profile.signatureDps || [])
+      }
+      this._queueTimer = setTimeout(() => this._flushQueued(), this.commandWaitMs)
+    }
+  }
+
+  _flushQueued () {
+    clearTimeout(this._queueTimer)
+    this._queueTimer = null
+    const queued = this._queued
+    this._queued = []
+    for (const { build, source } of queued) {
+      try {
+        this._send(build(), source)
+      } catch (err) {
+        this.emit('warning', err.message)
+      }
+    }
   }
 
   _emitOutput () {
@@ -133,15 +174,8 @@ class TuyaVenusBridge extends EventEmitter {
   // ---- Venus → device ---------------------------------------------------------
 
   _onUserChange (key, changes) {
-    let dps
-    try {
-      dps = this.profile.toTuya(key, changes, this.ctx, this.config)
-    } catch (err) {
-      this.emit('warning', err.message)
-      return
-    }
     if ('State' in changes) this._safe(() => this.device.setOnline(key, this.online))
-    this._send(dps, 'venus')
+    this._whenReady(() => this.profile.toTuya(key, changes, this.ctx, this.config), 'venus')
   }
 
   /** Node input: profile-specific payload, or { dps: { '20': true, ... } } sent as-is. Throws on bad input. */
@@ -150,13 +184,17 @@ class TuyaVenusBridge extends EventEmitter {
       this._send(payload.dps, 'input')
       return
     }
-    this._send(this.profile.fromInput(payload, this.ctx, this.config, part), 'input')
+    if (this._readyForCommands()) {
+      this._send(this.profile.fromInput(payload, this.ctx, this.config, part), 'input') // throws on bad input
+      return
+    }
+    this._whenReady(() => this.profile.fromInput(payload, this.ctx, this.config, part), 'input')
   }
 
   /** Master switch command (see victron-virtual-switch-core MasterSwitch) for one part or 'both'. */
   applyCommon (cmd, part) {
     if (typeof this.profile.fromCommon !== 'function') throw new Error(`${this.profile.label} can't be part of a master switch`)
-    this._send(this.profile.fromCommon(cmd, this.ctx, this.config, part || 'both'), 'master')
+    this._whenReady(() => this.profile.fromCommon(cmd, this.ctx, this.config, part || 'both'), 'master')
   }
 
   /** Current state for a master switch, or null while it isn't known yet. */

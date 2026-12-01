@@ -8,7 +8,7 @@ const path = require('path')
 const { SwitchDevice, MasterSwitch, masterOutput } = require('victron-virtual-switch-core')
 const { TuyaMemberRegistry } = require('../lib/members')
 const { TuyaMemberSet } = require('../lib/master-members')
-const { directByDevice } = require('../lib/direct-member')
+const { getDirect } = require('../lib/direct-member')
 const { TuyaClient } = require('../lib/tuya-client')
 const { TuyaVenusBridge } = require('../lib/bridge')
 const { getProfile } = require('../lib/profiles')
@@ -93,7 +93,7 @@ test('an account device without a switch node is controlled over the master\'s o
     { acct: account({ devDECK: KEY_A }) })
   await waitFor(() => set.list().length === 1 && set.list()[0].online)
   expect(set.list()[0].via).toBe('direct')
-  expect(directByDevice.get('devDECK')).toBeDefined()
+  expect(getDirect('devDECK')).not.toBeNull()
 
   gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
   gx().gxSetValue('SwitchableOutput/output_1/Dimming', 'd', 30)
@@ -113,7 +113,7 @@ test('hands over to a Tuya Switch node for the same device, and back', async () 
   // a Tuya Switch node for the galley light is deployed: the master lets go of its connection
   const node = await switchNode(registry, 'nodeGalley', galley, KEY_A, 'dual-rgb-white-51')
   expect(set.list()[0].via).toBe('node')
-  expect(directByDevice.get('devGALLEY')).toBeUndefined()
+  expect(getDirect('devGALLEY')).toBeNull()
   await waitFor(() => node.bridge.online)
   expect(galley.connections).toBe(2)
   expect(galley.sockets.size).toBe(1)
@@ -207,5 +207,126 @@ describe('profile correction for account devices', () => {
     await waitFor(() => set.list()[0]?.online)
     await sleep(300)
     expect(set.direct.get(0).profile.id).toBe('standard-light')
+  })
+})
+
+describe('several masters sharing an account device', () => {
+  const both = dual.encode51({ mode: 4, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 0 })
+
+  async function twoMasters (registry, galley) {
+    const accounts = { acct: account({ devGALLEY: KEY_A }) }
+    const row = part => accountRow(galley, { name: 'Above Helm', profile: 'dual-rgb-white-51', profileManual: true, part })
+    const white = await master(registry, 'toggle', [row('white')], accounts)
+    // a second master needs its own Venus device id
+    const set = new TuyaMemberSet(registry, [row('rgb')], { getAccount: id => accounts[id] || null, clientOptions, settleMs: 50 })
+    const { device, gx } = await venus('master2', [masterOutput('toggle', { name: 'RGB' })])
+    const m = new MasterSwitch({ device, mode: 'toggle', members: set, settleMs: 100 })
+    m.start()
+    set.startDirect()
+    cleanups.push(() => { m.stop(); set.close() })
+    return { white, rgb: { set, gx, device } }
+  }
+
+  test('use one connection to the light, and both keep control of their part', async () => {
+    const galley = await light('devGALLEY', KEY_A, { 20: false, 51: both })
+    const registry = new TuyaMemberRegistry()
+    const { white, rgb } = await twoMasters(registry, galley)
+    await waitFor(() => white.set.list()[0]?.online && rgb.set.list()[0]?.online)
+    await sleep(1500) // a fight shows up as reconnects
+    expect(galley.connections).toBe(1)
+    expect(galley.sockets.size).toBe(1)
+
+    white.gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => dual.decode51(galley.dps['51']).mode === 5)
+    rgb.gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => dual.decode51(galley.dps['51']).mode === 7)
+    white.gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 0)
+    await waitFor(() => dual.decode51(galley.dps['51']).mode === 6)
+    expect(galley.connections).toBe(1)
+  })
+
+  test('closing one master keeps the connection for the other; closing both closes it', async () => {
+    const galley = await light('devGALLEY', KEY_A, { 20: false, 51: both })
+    const registry = new TuyaMemberRegistry()
+    const { white, rgb } = await twoMasters(registry, galley)
+    await waitFor(() => white.set.list()[0]?.online && rgb.set.list()[0]?.online)
+    white.set.close()
+    await sleep(300)
+    expect(galley.sockets.size).toBe(1)
+    expect(rgb.set.list()[0].online).toBe(true)
+    rgb.gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => dual.decode51(galley.dps['51']).mode === 6)
+    rgb.set.close()
+    await waitFor(() => galley.sockets.size === 0)
+  })
+
+  test('different connection settings for the same device: warn and keep the first', async () => {
+    const galley = await light('devGALLEY', KEY_A, { 20: false, 51: both })
+    const registry = new TuyaMemberRegistry()
+    const accounts = { acct: account({ devGALLEY: KEY_A }) }
+    const a = new TuyaMemberSet(registry, [accountRow(galley, { name: 'Above Helm', profile: 'dual-rgb-white-51' })], { getAccount: id => accounts[id], clientOptions })
+    const b = new TuyaMemberSet(registry, [accountRow(galley, { name: 'Above Helm', profile: 'dual-rgb-white-51', ip: '127.0.0.2' })], { getAccount: id => accounts[id], clientOptions })
+    cleanups.push(() => { a.close(); b.close() })
+    const warnings = []
+    b.on('warning', w => warnings.push(w))
+    a.startDirect()
+    b.startDirect()
+    await waitFor(() => a.list()[0]?.online && b.list()[0]?.online)
+    expect(warnings.join()).toMatch(/Above Helm: also used by another master with different settings/)
+    expect(galley.connections).toBe(1)
+  })
+})
+
+describe('master with separate RGB and white switches (split layout)', () => {
+  test('each GX switch controls and follows only its part, over shared connections', async () => {
+    const off = dual.encode51({ mode: 4, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 0 })
+    const table = await light('devTABLE', KEY_A, { 20: false, 51: off })
+    const helm = await light('devHELM', KEY_B, { 20: false, 51: off })
+    const salon = await light('devSALON', 'cccccccccccccccc', { 20: false, 21: 'white', 22: 500, 23: 0, 24: '000003e803e8' })
+    const registry = new TuyaMemberRegistry()
+    await switchNode(registry, 'nodeTable', table, KEY_A, 'dual-rgb-white-51')
+    const accounts = { acct: account({ devHELM: KEY_B, devSALON: 'cccccccccccccccc' }) }
+    const set = new TuyaMemberSet(registry, [
+      { node: 'nodeTable', part: 'both' },
+      accountRow(helm, { name: 'Above Helm', profile: 'dual-rgb-white-51', profileManual: true, part: 'both' }),
+      accountRow(salon, { name: 'Salon', profile: 'standard-light', profileManual: true, dpIds: ['20', '21', '22', '23', '24'], part: 'both' })
+    ], { getAccount: id => accounts[id], clientOptions, settleMs: 50 })
+    const { device, gx } = await venus('split', [
+      masterOutput('rgb', { name: 'All RGB' }),
+      { ...masterOutput('cct', { name: 'All white' }), key: 'output_2' }
+    ])
+    const rgbView = set.view('rgb')
+    const whiteView = set.view('white')
+    const rgb = new MasterSwitch({ device, mode: 'rgb', key: 'output_1', members: rgbView, settleMs: 100 })
+    const white = new MasterSwitch({ device, mode: 'cct', key: 'output_2', members: whiteView, settleMs: 100 })
+    rgb.start()
+    white.start()
+    set.startDirect()
+    cleanups.push(() => { rgb.stop(); white.stop(); rgbView.close(); whiteView.close(); set.close() })
+    await waitFor(() => set.list().length === 3 && set.list().every(m => m.online))
+
+    // white switch on: white parts / white mode only
+    gx().gxSetValue('SwitchableOutput/output_2/State', 'i', 1)
+    await waitFor(() => dual.decode51(table.dps['51']).mode === 5 && dual.decode51(helm.dps['51']).mode === 5 && salon.dps['20'] === true)
+    expect(salon.dps['21']).toBe('white')
+    await waitFor(() => device.get('output_2', 'State') === 1)
+    expect(device.get('output_1', 'State')).toBe(0)
+
+    // RGB switch on: RGB parts join (both parts on); the standard light switches to colour mode
+    gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => dual.decode51(table.dps['51']).mode === 7 && dual.decode51(helm.dps['51']).mode === 7 && salon.dps['21'] === 'colour')
+    gx().gxSetValue('SwitchableOutput/output_1/LightControls', 'ai', [240, 100, 50, 0, 0])
+    await waitFor(() => dual.decode51(helm.dps['51']).hue === 240 && dual.decode51(table.dps['51']).hue === 240)
+    expect(dual.decode51(helm.dps['51']).whiteBri).toBe(300) // white part untouched by the RGB switch
+
+    // white CCT: brightness + temperature to the white parts only
+    gx().gxSetValue('SwitchableOutput/output_2/LightControls', 'ai', [0, 0, 80, 0, 6500])
+    await waitFor(() => dual.decode51(helm.dps['51']).whiteBri === 800 && dual.decode51(table.dps['51']).temp === 1000)
+    expect(dual.decode51(helm.dps['51']).rgbBri).toBe(500)
+
+    // RGB switch off: RGB parts off, white parts stay on
+    gx().gxSetValue('SwitchableOutput/output_1/State', 'i', 0)
+    await waitFor(() => dual.decode51(table.dps['51']).mode === 5 && dual.decode51(helm.dps['51']).mode === 5)
+    for (const f of [table, helm, salon]) expect(f.sockets.size).toBe(1)
   })
 })

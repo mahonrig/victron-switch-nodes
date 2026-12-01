@@ -19,8 +19,50 @@ const NULL_DEVICE = {
   removeListener () {}
 }
 
-// running direct members by device id, so the switch node editor's "Test" can reuse them
-const directByDevice = new Map()
+/**
+ * Shared direct connections, one per device, reference-counted by master rows: many devices
+ * accept only one local connection, so masters that include the same device must share it.
+ *   deviceId → { member, owners: Set, settings }
+ */
+const pool = new Map()
+
+function settingsOf (e) {
+  return JSON.stringify([e.ip || '', Number(e.port) || 6668, e.version || 'auto', e.profile || '', !!e.profileManual])
+}
+
+/**
+ * The shared DirectMember for entry.deviceId, started if needed.
+ * @returns {{ member, mismatch: boolean }} mismatch: this row's connection settings differ from
+ *   the running connection's (the first row's settings are used)
+ */
+function acquire (entry, deps, owner) {
+  let p = pool.get(entry.deviceId)
+  if (!p) {
+    const Impl = deps.DirectMember || DirectMember
+    p = { member: new Impl(entry, deps), owners: new Set(), settings: settingsOf(entry) }
+    pool.set(entry.deviceId, p)
+  }
+  p.owners.add(owner)
+  if (!p.member.running) p.member.start() // first use, or retry after an error
+  return { member: p.member, mismatch: settingsOf(entry) !== p.settings }
+}
+
+/** Drop one owner; the last one closes the connection. */
+function release (deviceId, owner) {
+  const p = pool.get(deviceId)
+  if (!p) return
+  p.owners.delete(owner)
+  if (p.owners.size === 0) {
+    pool.delete(deviceId)
+    p.member.stop()
+  }
+}
+
+/** The running shared connection for a device, or null (used by the switch node's "Test"). */
+function getDirect (deviceId) {
+  const p = pool.get(deviceId)
+  return p && p.member.running ? p.member : null
+}
 
 class DirectMember extends EventEmitter {
   /**
@@ -120,7 +162,6 @@ class DirectMember extends EventEmitter {
     this.client.on('dps', (changed, full) => this._checkProfile(full))
     this.bridge.start()
     this.running = true
-    directByDevice.set(e.deviceId, this)
     this.emit('change')
     return true
   }
@@ -131,7 +172,6 @@ class DirectMember extends EventEmitter {
     this.running = false
     this.bridge.stop()
     this.client.stop()
-    if (directByDevice.get(this.deviceId) === this) directByDevice.delete(this.deviceId)
     this.bridge = null
     this.client = null
     this.profile = null
@@ -152,4 +192,4 @@ class DirectMember extends EventEmitter {
   }
 }
 
-module.exports = { DirectMember, NULL_DEVICE, directByDevice }
+module.exports = { DirectMember, NULL_DEVICE, acquire, release, getDirect, _pool: pool }

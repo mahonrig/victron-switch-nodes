@@ -10,7 +10,9 @@
  * It hands over in both directions as switch nodes come and go.
  */
 const { EventEmitter } = require('events')
-const { DirectMember } = require('./direct-member')
+const { acquire, release } = require('./direct-member')
+
+let nextSetId = 1
 
 const PARTS = ['both', 'rgb', 'white']
 
@@ -61,7 +63,9 @@ class TuyaMemberSet extends EventEmitter {
     this.registry = registry
     this.deps = deps
     this.entries = normaliseEntries(entries)
-    this.direct = new Map() // entry index → DirectMember
+    this.id = nextSetId++
+    this.direct = new Map() // entry index → shared DirectMember this row holds
+    this._subs = new Map() // entry index → { member, onChange, onWarning }
     this.ready = false // direct connections wait until all flows have started
     this.closed = false
     const watched = new Set()
@@ -82,44 +86,90 @@ class TuyaMemberSet extends EventEmitter {
     this.emit('change')
   }
 
+  _owner (i) {
+    return `${this.id}:${i}`
+  }
+
+  /** Stop using the shared connection for row i. */
+  _drop (i) {
+    const sub = this._subs.get(i)
+    if (!sub) return
+    sub.member.removeListener('change', sub.onChange)
+    sub.member.removeListener('warning', sub.onWarning)
+    this._subs.delete(i)
+    this.direct.delete(i)
+    release(this.entries[i].deviceId, this._owner(i))
+  }
+
   _reconcile () {
     this.entries.forEach((e, i) => {
       if (!e.deviceId) return
-      const viaNode = this.registry.byDevice(e.deviceId)
-      let dm = this.direct.get(i)
-      if (viaNode) {
-        if (dm && dm.running) dm.stop() // the Tuya Switch node takes the connection
+      if (this.registry.byDevice(e.deviceId)) {
+        this._drop(i) // the Tuya Switch node takes the connection
         return
       }
       if (!this.ready) return
-      if (!dm) {
-        const Impl = this.deps.DirectMember || DirectMember
-        dm = new Impl(e, this.deps)
-        dm.on('change', () => { if (!this.closed) this.emit('change') })
-        dm.on('warning', msg => this.emit('warning', msg))
-        this.direct.set(i, dm)
+      const held = this._subs.get(i)
+      if (held) {
+        if (!held.member.running) held.member.start() // retry after an error
+        return
       }
-      if (!dm.running) dm.start()
+      // one connection per device, shared with every other master that includes it
+      const { member, mismatch } = acquire(e, this.deps, this._owner(i))
+      const onChange = () => { if (!this.closed) this.emit('change') }
+      const onWarning = msg => this.emit('warning', msg)
+      member.on('change', onChange)
+      member.on('warning', onWarning)
+      this._subs.set(i, { member, onChange, onWarning })
+      this.direct.set(i, member)
+      if (mismatch) this.emit('warning', `${e.name || e.deviceId}: also used by another master with different settings; using the first one`)
     })
+  }
+
+  /** The member serving row i: its switch node, or the shared direct connection. */
+  _resolve (e, i) {
+    if (e.node) {
+      const m = this.registry.get(e.node)
+      return m ? { m, id: e.node, via: 'node' } : null
+    }
+    const viaNode = this.registry.byDevice(e.deviceId)
+    if (viaNode) return { m: viaNode, id: e.deviceId, via: 'node' }
+    const dm = this.direct.get(i)
+    return dm && dm.running ? { m: dm, id: e.deviceId, via: 'direct' } : null
   }
 
   list () {
     const out = []
     this.entries.forEach((e, i) => {
-      if (e.node) {
-        const m = this.registry.get(e.node)
-        if (m) out.push(wrap(m, e.node, e.part, 'node'))
-        return
-      }
-      const viaNode = this.registry.byDevice(e.deviceId)
-      if (viaNode) {
-        out.push(wrap(viaNode, e.deviceId, e.part, 'node'))
-        return
-      }
-      const dm = this.direct.get(i)
-      if (dm && dm.running) out.push(wrap(dm, e.deviceId, e.part, 'direct'))
+      const r = this._resolve(e, i)
+      if (r) out.push(wrap(r.m, r.id, e.part, r.via))
     })
     return out
+  }
+
+  /**
+   * For a master with separate RGB and white switches: the members of one of them. Rows whose
+   * part is 'both' or `part` join it, and are controlled as `part`. Same interface as the set.
+   */
+  view (part) {
+    const set = this
+    const v = new EventEmitter()
+    v.setMaxListeners(0)
+    const rows = set.entries.map((e, i) => ({ e, i })).filter(({ e }) => e.part === 'both' || e.part === part)
+    v.entries = rows.map(r => r.e)
+    v.list = () => {
+      const out = []
+      for (const { e, i } of rows) {
+        const r = set._resolve(e, i)
+        if (r) out.push(wrap(r.m, r.id, part, r.via))
+      }
+      return out
+    }
+    v.missing = () => rows.length - v.list().length
+    const forward = () => v.emit('change')
+    set.on('change', forward)
+    v.close = () => set.removeListener('change', forward)
+    return v
   }
 
   missing () {
@@ -143,8 +193,7 @@ class TuyaMemberSet extends EventEmitter {
   close () {
     this.closed = true
     this.registry.removeListener('change', this._onChange)
-    for (const dm of this.direct.values()) dm.stop()
-    this.direct.clear()
+    for (const i of [...this._subs.keys()]) this._drop(i) // others may still use the connection
   }
 }
 

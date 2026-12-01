@@ -107,13 +107,18 @@ msg.source  = 'device' | 'venus' | 'input'
 
 One switch on the GX that controls several Tuya Switch nodes at once, such as all the lights in a cabin.
 
-- **Control:** choose what the GX switch offers: *On/off*, *On/off + dimmer*, *+ RGB colour*, or *+ white
+- **Layout:** *One switch*, or *RGB + white (two switches)* like an RGB + white Tuya Switch node: an RGB colour
+  wheel for the members' RGB parts and a white colour-temperature wheel for their white parts. Each device then
+  chooses which of the two switches it joins. For standard lights, the RGB switch means colour mode and the white
+  switch white mode.
+- **Control** (one switch): choose what the GX switch offers: *On/off*, *On/off + dimmer*, *+ RGB colour*, or *+ white
   temperature (CCT)*. Each member gets what it supports: colour goes to colour lights, temperature to white lights.
 - **Devices:** add as many as you need, either **Tuya Switch nodes** or devices **from a Smart Life account** that
   you never want to control on their own (enter their IP or press 🔍). For RGB + white lights, choose
   *RGB + white*, *RGB only* or *White only*.
 - **State:** the master is **on while any member is on**, counting only each member's selected part. One tap
   switches everything off. Its brightness, colour and temperature on the GX show the first member that is on.
+- **Shared connections:** several masters can include the same device. They share one connection to it.
 - **One connection:** many Tuya devices accept only one local connection, so the master always goes through a
   device's Tuya Switch node when one is deployed. It connects to account devices itself only while they have no
   node, and hands the connection over automatically if you add one later. To show only the master on the GX, set

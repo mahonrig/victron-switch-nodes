@@ -259,3 +259,29 @@ describe('master switch support (fromCommon / commonState)', () => {
     expect(std.fromCommon({ on: false, brightness: 10 }, std.createContext(), toggleOnly)).toEqual({ 20: false })
   })
 })
+
+describe('standard light: RGB / white parts for a split master', () => {
+  const all = { ...cfg, dpIds: ['20', '21', '22', '23', '24'] }
+  const whiteOnly = { ...cfg, dpIds: ['20', '22', '23'] }
+
+  test('commonState per part follows the mode', () => {
+    const ctx = std.createContext()
+    std.toVenus({ 20: true, 21: 'colour', 22: 500, 23: 0, 24: '00f003e801f4' }, ctx, all)
+    expect(std.commonState(ctx, all, 'rgb')).toEqual({ on: true, brightness: 50, hue: 240, saturation: 100 })
+    expect(std.commonState(ctx, all, 'white')).toEqual({ on: false, brightness: 50, kelvin: 2200 })
+    expect(std.commonState(std.createContext(), whiteOnly, 'rgb')).toBeNull() // no colour: not part of an RGB switch
+  })
+
+  test('fromCommon per part: on switches mode, off only if that mode is on', () => {
+    const ctx = std.createContext()
+    std.toVenus({ 20: true, 21: 'white', 22: 500, 23: 0, 24: '00f003e801f4' }, ctx, all)
+    expect(std.fromCommon({ on: false }, ctx, all, 'rgb')).toEqual({}) // in white mode: RGB off is a no-op
+    expect(std.fromCommon({ brightness: 40, kelvin: 6500 }, ctx, all, 'white')).toEqual({ 22: 400, 23: 1000 })
+    expect(std.fromCommon({ hue: 0, saturation: 100 }, ctx, all, 'white')).toEqual({}) // colour isn't a white thing
+    expect(std.fromCommon({ on: true, brightness: 30 }, ctx, all, 'rgb')).toEqual({ 20: true, 21: 'colour', 24: '00f003e8012c' })
+    expect(std.fromCommon({ on: false }, ctx, all, 'white')).toEqual({}) // now in colour mode
+    expect(std.fromCommon({ on: false }, ctx, all, 'rgb')).toEqual({ 20: false })
+    expect(std.fromCommon({ on: true }, std.createContext(), whiteOnly, 'rgb')).toEqual({})
+    expect(std.fromCommon({ on: true }, std.createContext(), whiteOnly, 'white')).toEqual({ 20: true })
+  })
+})

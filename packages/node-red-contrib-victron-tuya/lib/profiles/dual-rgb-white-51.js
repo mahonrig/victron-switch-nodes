@@ -230,6 +230,14 @@ module.exports = {
   },
 
   /** Output message payload. */
+  /**
+   * Commands always carry the whole DP 51 (both parts' colour and brightness), so they must
+   * wait until the light's real DP 51 is known; built earlier they would overwrite it.
+   */
+  commandReady (ctx) {
+    return ctx.mixKnown
+  },
+
   /** Whether the state is real rather than defaults/seeded: DP 51 seen, or switched off (certain). */
   isKnown (ctx) {
     return ctx.mixKnown || !ctx.on

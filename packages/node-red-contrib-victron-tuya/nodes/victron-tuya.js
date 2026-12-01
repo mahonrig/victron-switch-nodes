@@ -14,7 +14,7 @@ const cloud = require('../lib/cloud-login')
 const { LoginFlow } = require('../lib/login-flow')
 const { Account } = require('../lib/account')
 const members = require('../lib/members')
-const { directByDevice } = require('../lib/direct-member')
+const { getDirect } = require('../lib/direct-member')
 
 const PASSWORD_PLACEHOLDER = '__PWRD__'
 
@@ -263,7 +263,7 @@ module.exports = function (RED) {
     if (!key) return fail(res, new Error(accountId ? 'This device is not in the account (or the account is not deployed and was not refreshed in this editor). Refresh the account from Smart Life.' : 'Enter the local key'))
     // the device may accept only one local connection: reuse the deployed node's
     // …or a Tuya Master Switch's own connection to it
-    const live = running.get(deviceId) || directByDevice.get(deviceId)
+    const live = running.get(deviceId) || getDirect(deviceId)
     if (live && live.client && live.client.connected && Object.keys(live.client.dps).length) {
       // the running connection may not have every identifying DP yet (DP 51 only comes when asked)
       const missing = allSignatureDps().filter(k => !(k in live.client.dps))

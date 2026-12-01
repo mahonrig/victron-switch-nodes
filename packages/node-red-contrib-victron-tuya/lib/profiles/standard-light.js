@@ -64,6 +64,43 @@ function absorb (dps, ctx) {
   if (c) ctx.hsv = c
 }
 
+/**
+ * Master command for one part of the light: 'rgb' = colour mode, 'white' = white mode. Switching a
+ * part on selects its mode; switching it off only acts while the light is in that mode.
+ */
+function partFromCommon (cmd, ctx, config, part) {
+  const l = layout(config)
+  const colour = part === 'rgb'
+  if (colour && !l.hasColour) return {} // nothing to do for an RGB switch
+  const [minK, maxK] = u.kelvinRange(config)
+  const inMode = colour ? ctx.mode !== 'white' : (ctx.mode === 'white' || !l.hasColour)
+  const dps = {}
+  if (cmd.on !== undefined) {
+    if (cmd.on) {
+      dps[DP.SWITCH] = true
+      if (l.hasColour) dps[DP.MODE] = colour ? 'colour' : 'white'
+    } else if (ctx.on && inMode) {
+      dps[DP.SWITCH] = false
+    }
+  }
+  if (colour) {
+    if (cmd.hue !== undefined || cmd.saturation !== undefined || cmd.brightness !== undefined) {
+      ctx.hsv = {
+        h: cmd.hue !== undefined ? u.clamp(Math.round(cmd.hue), 0, 360) : ctx.hsv.h,
+        s: cmd.saturation !== undefined ? u.to1000(cmd.saturation, 0) : ctx.hsv.s,
+        v: cmd.brightness !== undefined ? u.to1000(cmd.brightness) : ctx.hsv.v
+      }
+      dps[DP.COLOUR] = formatColour(ctx.hsv)
+    }
+  } else {
+    if (cmd.brightness !== undefined && l.whiteType !== SWITCH_TYPE.TOGGLE) dps[DP.BRIGHT] = ctx.bri = u.to1000(cmd.brightness)
+    if (cmd.kelvin !== undefined && l.whiteType === SWITCH_TYPE.CCT_WHEEL) dps[DP.TEMP] = ctx.temp = u.kelvinToTemp(cmd.kelvin, minK, maxK)
+  }
+  if (DP.SWITCH in dps) ctx.on = dps[DP.SWITCH]
+  if (DP.MODE in dps) ctx.mode = dps[DP.MODE]
+  return dps
+}
+
 function lit (ctx, l) {
   if (!l.hasColour) return { colourOn: false, whiteOn: ctx.on }
   return { colourOn: ctx.on && ctx.mode !== 'white', whiteOn: ctx.on && ctx.mode === 'white' }
@@ -207,7 +244,8 @@ module.exports = {
    * Master switch command { on, brightness, hue, saturation, kelvin } → DPs. A colour selects
    * colour mode, a colour temperature white mode; brightness applies to the current mode.
    */
-  fromCommon (cmd, ctx, config) {
+  fromCommon (cmd, ctx, config, part = 'both') {
+    if (part === 'rgb' || part === 'white') return partFromCommon(cmd, ctx, config, part)
     const l = layout(config)
     const [minK, maxK] = u.kelvinRange(config)
     const dps = {}
@@ -239,9 +277,23 @@ module.exports = {
     return dps
   },
 
-  /** State for a master switch, following the light's current mode. */
-  commonState (ctx, config) {
+  /**
+   * State for a master switch, following the light's current mode. With part 'rgb' / 'white'
+   * (a master with separate RGB and white switches), only that mode counts as on; a light
+   * without colour has no RGB part (null).
+   */
+  commonState (ctx, config, part = 'both') {
     const l = layout(config)
+    if (part === 'rgb') {
+      if (!l.hasColour) return null
+      return { on: ctx.on && ctx.mode !== 'white', brightness: u.to100(ctx.hsv.v), hue: ctx.hsv.h, saturation: u.to100(ctx.hsv.s) }
+    }
+    if (part === 'white') {
+      const [minK, maxK] = u.kelvinRange(config)
+      const out = { on: ctx.on && (ctx.mode === 'white' || !l.hasColour), brightness: u.to100(ctx.bri) }
+      if (l.whiteType === SWITCH_TYPE.CCT_WHEEL) out.kelvin = u.tempToKelvin(ctx.temp, minK, maxK)
+      return out
+    }
     const [minK, maxK] = u.kelvinRange(config)
     const colourMode = l.hasColour && ctx.mode !== 'white'
     const out = { on: ctx.on, brightness: u.to100(colourMode ? ctx.hsv.v : ctx.bri) }

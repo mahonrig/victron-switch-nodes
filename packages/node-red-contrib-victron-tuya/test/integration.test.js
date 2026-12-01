@@ -45,7 +45,7 @@ async function setup ({ profileId = 'dual-rgb-white-51', dps, config = {}, versi
   // e.g. values restored from the persisted state of a previous run
   for (const [key, values] of Object.entries(venusBefore || {})) device.set(key, values)
   client = new TuyaClient({ id: fake.id, key: KEY, ip: '127.0.0.1', port: fake.port, version, throttleMs: 20, minBackoffMs: 50, connectTimeoutMs: 1500, ensureDps: profile.signatureDps })
-  bridge = new TuyaVenusBridge({ device, client, profile, config: cfg, settleMs: 100 })
+  bridge = new TuyaVenusBridge({ device, client, profile, config: cfg, settleMs: 100, commandWaitMs: 300 })
   outputs = []
   bridge.on('state', (payload, raw, source) => outputs.push({ payload, raw, source }))
   bridge.start()
@@ -300,4 +300,15 @@ describe('probe robustness (partial answers)', () => {
     expect(detects(r.dps)).toBe('standard-light')
     expect(r.rounds).toBe(3)
   }, 15000)
+})
+
+describe('commands before the light has reported its state', () => {
+  test('wait for the real DP 51 instead of sending defaults', async () => {
+    const real = dual.encode51({ mode: 6, hue: 200, sat: 500, rgbBri: 400, whiteBri: 250, temp: 800 })
+    // the light leaves 51 out of its first reply; it only comes on request
+    await setup({ dps: { 20: true, 51: real }, queryOmits: ['51'], waitForState: false })
+    bridge.handleInput(true, 'white') // as soon as it's online, before DP 51 is known
+    await waitFor(() => fake.received.length > 0)
+    expect(dual.decode51(fake.received[0]['51'])).toEqual({ mode: 7, hue: 200, sat: 500, rgbBri: 400, whiteBri: 250, temp: 800 })
+  })
 })

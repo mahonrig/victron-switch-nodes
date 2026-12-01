@@ -32,16 +32,23 @@
       color: '#f7ab3e',
       defaults: {
         name: { value: '' },
+        layout: { value: 'single' },
         mode: { value: 'toggle' },
+        output1Name: { value: '' },
+        output2Name: { value: '' },
         members: { value: '[]' },
         group: { value: 'Lighting' },
-        showUi: { value: 1 }
+        showUi: { value: 1 },
+        outputs: { value: 1 }
       },
       inputs: 1,
       outputs: 1,
       icon: 'font-awesome/fa-sitemap',
       paletteLabel: 'Tuya Master Switch',
-      outputLabels: ['master state'],
+      outputLabels: function (i) {
+        if (this.layout === 'split') return ['RGB', 'white'][i]
+        return 'master state'
+      },
       label: function () {
         let n = 0
         try { n = JSON.parse(this.members || '[]').length } catch (e) {}
@@ -49,6 +56,19 @@
       },
       oneditprepare: function () {
         const editing = this
+        const isSplit = function () { return $('#node-input-layout').val() === 'split' }
+        function layoutSections () {
+          $('.victron-tuya-master-single').toggle(!isSplit())
+          $('.victron-tuya-master-split').toggle(isSplit())
+        }
+        layoutSections()
+        $('#node-input-layout').on('change', function () {
+          layoutSections()
+          $('#node-input-members-container').editableList('items').each(function () {
+            const r = $(this).data('refresh')
+            if (r) r()
+          })
+        })
         editing._rowsReady = false
         let profiles = []
         let current = []
@@ -86,6 +106,7 @@
             }
             fillProfiles()
             row.data('fillProfiles', fillProfiles)
+            row.data('refresh', function () { refresh() })
             /** the profile in use: chosen by hand, else detected */
             function effectiveProfile () { return $profile.val() || row.data('profile') || '' }
 
@@ -117,7 +138,8 @@
             function refresh () {
               const s = selected()
               const profile = s.kind === 'node' ? (s.node && s.node.profile) : effectiveProfile()
-              $part.toggle(profile === DUAL)
+              // RGB + white layout: every light chooses which of the two switches it joins
+              $part.toggle(isSplit() ? !!s.kind : profile === DUAL)
               $line2.toggle(s.kind === 'account')
               if (s.kind === 'account') {
                 const n = nodeForDevice(s.device.id)
@@ -235,10 +257,14 @@
           })
           current.forEach(function (m) { $('#node-input-members-container').editableList('addItem', m) })
           editing._rowsReady = true
+          $('#node-input-layout').trigger('change')
         })
         if (!nodes.length && !accts.some(function (a) { return a.devices.length })) $('#victron-tuya-master-hint').show()
       },
       oneditsave: function () {
+        const split = $('#node-input-layout').val() === 'split'
+        // RGB + white layout: one node output per GX switch
+        $('#node-input-outputs').val(split ? 2 : 1)
         if (!this._rowsReady) {
           // closed before the saved rows were shown: keep the list as it was
           $('#node-input-members').val(this.members || '[]')
@@ -251,7 +277,7 @@
           const partSel = row.find('.victron-tuya-master-part').val()
           if (v.indexOf('node:') === 0) {
             const n = RED.nodes.node(v.slice(5))
-            list.push({ node: v.slice(5), part: n && n.profile === DUAL ? partSel : 'both' })
+            list.push({ node: v.slice(5), part: split || (n && n.profile === DUAL) ? partSel : 'both' })
           } else if (v.indexOf('acct:') === 0) {
             const rest = v.slice(5)
             const i = rest.indexOf(':')
@@ -268,7 +294,7 @@
               dpIds: row.data('dpIds') || [],
               category: row.data('category') || '',
               profileManual: !!manual,
-              part: profile === DUAL ? partSel : 'both'
+              part: split || profile === DUAL ? partSel : 'both'
             })
           }
         })
@@ -292,6 +318,21 @@
     <input type="text" id="node-input-name" placeholder="Switch name shown on the GX">
   </div>
   <div class="form-row">
+    <label for="node-input-layout"><i class="fa fa-columns"></i> Layout</label>
+    <select id="node-input-layout" style="width: 70%">
+      <option value="single">One switch</option>
+      <option value="split">RGB + white (two switches)</option>
+    </select>
+  </div>
+  <div class="form-row victron-tuya-master-split">
+    <label for="node-input-output1Name"><i class="fa fa-tag"></i> RGB switch</label>
+    <input type="text" id="node-input-output1Name" placeholder="Default: '<name> RGB'">
+  </div>
+  <div class="form-row victron-tuya-master-split">
+    <label for="node-input-output2Name"><i class="fa fa-tag"></i> White switch</label>
+    <input type="text" id="node-input-output2Name" placeholder="Default: '<name> white'">
+  </div>
+  <div class="form-row victron-tuya-master-single">
     <label for="node-input-mode"><i class="fa fa-sliders"></i> Control</label>
     <select id="node-input-mode" style="width: 70%">
       <option value="toggle">On/off</option>
@@ -320,6 +361,7 @@
     <ol id="node-input-members-container"></ol>
   </div>
   <input type="hidden" id="node-input-members">
+  <input type="hidden" id="node-input-outputs">
 </script>
 
 <script type="text/html" data-help-name="victron-tuya-master">
@@ -327,7 +369,11 @@
 
   <h3>Setup</h3>
   <ul>
-    <li><b>Control</b>: what the switch on the GX offers. <i>On/off</i> works with any device; the dimmer, RGB colour
+    <li><b>Layout</b>: <i>One switch</i>, or <i>RGB + white (two switches)</i> like an RGB + white Tuya Switch node: an
+      RGB colour wheel for the members' RGB parts and a white colour-temperature wheel for their white parts. Each
+      device then chooses which of the two switches it joins (both, RGB only, white only). For standard lights the
+      RGB switch is the colour mode and the white switch the white mode.</li>
+    <li><b>Control</b> (one switch): what the switch on the GX offers. <i>On/off</i> works with any device; the dimmer, RGB colour
       and white temperature controls are applied to each member as far as it supports them.</li>
     <li><b>Devices</b>: add as many as needed, either <b>Tuya Switch nodes</b> or devices <b>from a Smart Life
       account</b> that have no node of their own (enter their IP, or press 🔍). For RGB + white lights choose whether
@@ -342,14 +388,20 @@
   <p>Members that are Tuya Switch nodes keep their own switches on the GX; to show only the master, set their
     <i>Show in</i> to <i>Hidden</i>.</p>
 
+  <p>Several masters can include the same device: they share one connection to it.</p>
+
   <h3>Inputs</h3>
   <dl class="message-properties">
     <dt>payload <span class="property-type">boolean | string | object</span></dt>
     <dd><code>true</code>/<code>false</code>/<code>1</code>/<code>0</code>/<code>"toggle"</code>, or
-      <code>{ on, brightness, hue, saturation, kelvin, color: "#rrggbb" }</code>, applied to every member.</dd>
+      <code>{ on, brightness, hue, saturation, kelvin, color: "#rrggbb" }</code>, applied to every member.
+      With the RGB + white layout, <code>msg.topic</code> <code>"rgb"</code> or <code>"white"</code> picks one switch;
+      without it the message goes to both.</dd>
   </dl>
 
   <h3>Outputs</h3>
+  <p>One output, or with the RGB + white layout two (RGB, white), each sent when its switch changes with
+    <code>msg.topic</code> <code>"rgb"</code> / <code>"white"</code>.</p>
   <dl class="message-properties">
     <dt>payload <span class="property-type">object</span></dt>
     <dd><code>{ on, brightness, hue?, saturation?, kelvin?, members: [{ name, part, on, online }] }</code></dd>
