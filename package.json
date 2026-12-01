@@ -9,7 +9,8 @@
   ],
   "scripts": {
     "test": "jest",
-    "lint": "standard packages/"
+    "lint": "standard packages/ e2e/",
+    "e2e": "npm --prefix e2e run all"
   },
   "devDependencies": {
     "jest": "^29.7.0",

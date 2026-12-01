@@ -17,6 +17,11 @@ npm test            # jest: unit tests and fake-WLED/fake-D-Bus integration test
 npm run lint        # standard
 ```
 
+### End-to-end tests
+
+Real Node-RED + a private D-Bus + fake devices, and a headless-browser test of the editors: see
+[e2e/README.md](e2e/README.md). One-time setup there, then `npm run e2e`.
+
 ### Trying it in Node-RED
 
 ```

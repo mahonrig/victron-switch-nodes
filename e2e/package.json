@@ -1,0 +1,16 @@
+{
+  "name": "victron-switch-nodes-e2e",
+  "private": true,
+  "description": "End-to-end tests: real Node-RED + a private D-Bus + fake devices, and a headless-browser test of the editors",
+  "scripts": {
+    "editor": "node run.js editor",
+    "tuya": "node run.js tuya",
+    "wled": "node run.js wled",
+    "all": "node run.js wled tuya editor",
+    "install-browser": "puppeteer browsers install chrome-headless-shell"
+  },
+  "dependencies": {
+    "node-red": "^4.1.0",
+    "puppeteer": "^25.19.0"
+  }
+}
