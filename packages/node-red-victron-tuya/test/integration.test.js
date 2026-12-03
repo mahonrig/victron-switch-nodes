@@ -5,7 +5,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { SwitchDevice } = require('victron-virtual-switch-core')
+const { SwitchDevice } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { TuyaClient } = require('../lib/tuya-client')
 const { TuyaVenusBridge } = require('../lib/bridge')
 const { getProfile } = require('../lib/profiles')

@@ -1,5 +1,5 @@
 /** Small helpers shared by the Tuya light profiles. */
-const { color } = require('victron-virtual-switch-core')
+const { color } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { clamp } = color
 
 /** Tuya 0-1000 → Venus 0-100 (integers). */

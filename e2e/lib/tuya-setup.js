@@ -13,7 +13,7 @@
 const path = require('path')
 const { REPO } = require('./harness')
 
-const TUYA = path.join(REPO, 'packages', 'node-red-contrib-victron-tuya')
+const TUYA = path.join(REPO, 'packages', 'node-red-victron-tuya')
 const { createFakeTuyaDevice } = require(path.join(TUYA, 'test', 'fake-tuya-device'))
 const dual = require(path.join(TUYA, 'lib', 'profiles', 'dual-rgb-white-51'))
 

@@ -4,8 +4,8 @@
   "description": "Node-RED nodes that expose smart devices as Victron Venus OS switches",
   "workspaces": [
     "packages/victron-virtual-switch-core",
-    "packages/node-red-contrib-victron-wled",
-    "packages/node-red-contrib-victron-tuya"
+    "packages/node-red-victron-wled",
+    "packages/node-red-victron-tuya"
   ],
   "scripts": {
     "test": "jest",

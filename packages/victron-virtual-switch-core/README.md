@@ -1,4 +1,4 @@
-# victron-virtual-switch-core
+# @offgridgalaxy/victron-virtual-switch-core
 
 A library for Node-RED node packages that publish a smart device as a **Victron Venus OS switch
 device**. It is not a Node-RED node itself. It handles the Venus side, so a device package
@@ -9,7 +9,7 @@ It does the following:
 - Registers `com.victronenergy.switch.vsw_<node id>` on D-Bus. This uses the system bus on a GX,
   or `NODE_RED_DBUS_ADDRESS=host:port` over TCP.
 - Supports **several outputs per device** (`SwitchableOutput/output_1`, `output_2`, …), using the
-  toggle, dimmable, dropdown, slider and RGB/CCT/RGBW switch types.
+  toggle, dimmable, temperature setpoint, dropdown, slider and RGB/CCT/RGBW switch types.
 - Reconnects to D-Bus and retries while localsettings is starting up.
 - Saves state across restarts (`<userDir>/.victron-switch-core`).
 - Suppresses echoes: device-side writes via `set()` never come back as `userChange`.
@@ -23,7 +23,7 @@ uses its libraries, `dbus-victron-virtual` and `dbus-native-victron`.
 ## API
 
 ```js
-const { createSwitchDevice, SWITCH_TYPE, SWITCH_STATUS, color } = require('victron-virtual-switch-core')
+const { createSwitchDevice, SWITCH_TYPE, SWITCH_STATUS, color } = require('@offgridgalaxy/victron-virtual-switch-core')
 
 const device = createSwitchDevice(RED, {
   id: node.id,                    // stable id, normally the Node-RED node id
@@ -61,3 +61,7 @@ All values must be integers. `color.hsbToRgb` and `color.rgbToHsb` convert to an
 
 `test/fake-bus.js` is an in-memory D-Bus that the real `dbus-victron-virtual` runs on.
 `gxSetValue(path, type, value)` simulates a write from the GX GUI.
+
+---
+
+Not affiliated with or endorsed by Victron Energy. Victron, Venus OS and GX are trademarks of Victron Energy BV.

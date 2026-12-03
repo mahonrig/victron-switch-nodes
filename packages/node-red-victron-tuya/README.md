@@ -1,16 +1,34 @@
-# node-red-contrib-victron-tuya
+# @offgridgalaxy/node-red-victron-tuya
 
-Makes a **Tuya Wi-Fi light** (Smart Life / Tuya Smart app) appear as a **switch on a Victron GX
-device** (Venus OS) and keeps the two in sync both ways. One node per light, nothing to wire.
+Makes a **Tuya Wi-Fi device** (Smart Life / Tuya Smart app) — a light, smart plug, power strip, dimmer or
+thermostat — appear as a **switch on a Victron GX device** (Venus OS) and keeps the two in sync both ways. One node
+per device, nothing to wire.
 
-- **Local control only.** The node talks to the light directly on your network (Tuya protocol
+- **Local control only.** The node talks to the device directly on your network (Tuya protocol
   3.1–3.5 via [tuyapi](https://github.com/codetheweb/tuyapi)). It never uses the Tuya cloud for control.
-- **No Tuya developer account needed.** One QR-code login in the Smart Life app reads all your lights and their
-  keys into a *Smart Life account* config node. Every light node then just picks its light. Or you can enter the
+- **No Tuya developer account needed.** One QR-code login in the Smart Life app reads all your devices and their
+  keys into a *Smart Life account* config node. Every device node then just picks its device. Or you can enter the
   ID and key yourself.
-- Changes made in the app, with the light's remote or a wall switch show up on the GX straight away. The light
-  pushes its state, so the node doesn't poll.
-- If the light is unreachable, the GX shows an *output fault*. It reconnects by itself.
+- Changes made in the app, with a remote or a wall switch show up on the GX straight away: the device pushes its
+  state.
+- If the device is unreachable, the GX shows an *output fault*. It reconnects by itself.
+- A **Tuya Master Switch** node gives one GX switch for several devices, such as all the lights in a cabin.
+
+## Install
+
+On a GX device with Venus OS Large, or any Node-RED that can reach the GX D-Bus: in Node-RED's menu choose
+**Manage palette → Install** and search for `node-red-victron-tuya`. Or from a shell:
+
+```
+cd ~/.node-red          # on Venus OS Large: /data/home/nodered/.node-red
+npm install @offgridgalaxy/node-red-victron-tuya
+```
+
+Then restart Node-RED. The shared library `@offgridgalaxy/victron-virtual-switch-core` is installed automatically.
+
+Moving from the earlier `node-red-contrib-victron-tuya` tarball? Remove it (and `victron-virtual-switch-core`) in
+the palette manager first: both packages provide the same nodes, and Node-RED won't load them twice. Flows, the
+account's keys and the GX state are kept.
 
 ## Supported devices
 
@@ -46,14 +64,14 @@ the QR login it also uses the product's data point list from Tuya. Other device 
 
 ## Setup
 
-1. Add a **Tuya light** node (Victron Energy category).
+1. Add a **Tuya Switch** node (Victron Energy category).
 2. **Account.** The first time, press the pencil next to *Account* to add a **Smart Life account**. Enter the
    *User code* from the app (*Me → Settings → Account and Security → User Code*), press **QR code**, scan it with
    the app and confirm. All your devices and their keys are read at once. Click **Add**.
-   Later light nodes reuse the same account: no new scan.
-3. **Light.** Pick the light from the list. This fills in its ID and picks the profile.
+   Later device nodes reuse the same account: no new scan.
+3. **Device.** Pick the device from the list. This fills in its ID and picks the profile.
    Without an account, enter the device ID and local key yourself.
-4. **IP address.** Press 🔍 to search the network, or enter the IP yourself. Give the light a fixed DHCP
+4. **IP address.** Press 🔍 to search the network, or enter the IP yourself. Give the device a fixed DHCP
    lease on your router. The search listens for lights announcing themselves (UDP 6666/6667). It also asks
    protocol 3.5 lights to identify themselves (UDP 7000), because those stay quiet until asked. It only works when
    Node-RED is on the same network segment as the light, for example on the GX, not in a VM or WSL.
@@ -153,4 +171,8 @@ Input: `true`/`false`/`"toggle"` or `{ on, brightness, hue, saturation, kelvin, 
 ## Migrating from node-red-contrib-tuya-devices + virtual switches
 
 Disable or delete the old tuya-devices nodes for this light, the two `victron-virtual-switch` nodes and
-the function nodes between them. Then add one **Tuya light** node. The local key from your old setup works.
+the function nodes between them. Then add one **Tuya Switch** node. The local key from your old setup works.
+
+---
+
+Not affiliated with or endorsed by Victron Energy or Tuya. Victron, Venus OS and GX are trademarks of Victron Energy BV; Tuya and Smart Life are trademarks of Tuya Inc.

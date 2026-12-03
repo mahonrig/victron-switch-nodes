@@ -12,7 +12,7 @@
  *   white output: CCT wheel (type 12) with DP 23, dimmable (type 2) with only DP 22, else toggle
  * A lamp is in one mode at a time, so switching one output on switches the other off.
  */
-const { color, SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { color, SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const u = require('./util')
 
 const DP = { SWITCH: '20', MODE: '21', BRIGHT: '22', TEMP: '23', COLOUR: '24' }

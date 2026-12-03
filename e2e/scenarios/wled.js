@@ -5,7 +5,7 @@
 const path = require('path')
 const { waitFor, sleep, REPO } = require('../lib/harness')
 
-const { createFakeWled } = require(path.join(REPO, 'packages', 'node-red-contrib-victron-wled', 'test', 'fake-wled'))
+const { createFakeWled } = require(path.join(REPO, 'packages', 'node-red-victron-wled', 'test', 'fake-wled'))
 
 module.exports = async function (h, check) {
   const wled = await createFakeWled().listen()

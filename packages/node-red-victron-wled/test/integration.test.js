@@ -5,7 +5,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { SwitchDevice } = require('victron-virtual-switch-core')
+const { SwitchDevice } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { WledClient } = require('../lib/wled-client')
 const { WledVenusBridge } = require('../lib/bridge')
 const { createFakeWled } = require('./fake-wled')

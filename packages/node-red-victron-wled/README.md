@@ -1,4 +1,4 @@
-# node-red-contrib-victron-wled
+# @offgridgalaxy/node-red-victron-wled
 
 Makes a [WLED](https://kno.wled.ge) LED controller appear as a **switch on a Victron GX device**
 (Venus OS) and keeps the two in sync both ways. It replaces a `victron-virtual-switch` node, a
@@ -22,14 +22,19 @@ One switch device per node, with two outputs:
 
 ## Install
 
-On a GX device with Venus OS Large, or any Node-RED that can reach the GX D-Bus:
+On a GX device with Venus OS Large, or any Node-RED that can reach the GX D-Bus: in Node-RED's menu choose
+**Manage palette → Install** and search for `node-red-victron-wled`. Or from a shell:
 
 ```
 cd ~/.node-red          # on Venus OS Large: /data/home/nodered/.node-red
-npm install node-red-contrib-victron-wled
+npm install @offgridgalaxy/node-red-victron-wled
 ```
 
-Then restart Node-RED. `victron-virtual-switch-core` is installed automatically.
+Then restart Node-RED. The shared library `@offgridgalaxy/victron-virtual-switch-core` is installed automatically.
+
+Moving from the earlier `node-red-contrib-victron-wled` tarball? Remove it (and `victron-virtual-switch-core`) in
+the palette manager first: both packages provide the same node, and Node-RED won't load it twice. Flows and the GX
+state are kept.
 
 ### Running Node-RED somewhere other than the GX
 
@@ -78,3 +83,7 @@ msg.source  = 'wled' | 'venus' | 'input'   // what caused the change
 Delete the old `victron-virtual-switch` nodes, the `wled2` node and the function/change/link nodes
 between them, then add one **WLED switch** node. The GX gets a new switch device, so update any
 GX/VRM screens that referred to the old ones.
+
+---
+
+Not affiliated with or endorsed by Victron Energy. Victron, Venus OS and GX are trademarks of Victron Energy BV.

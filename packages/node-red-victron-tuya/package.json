@@ -1,0 +1,55 @@
+{
+  "name": "@offgridgalaxy/node-red-victron-tuya",
+  "version": "0.7.0",
+  "description": "Tuya Wi-Fi lights, smart plugs (incl. energy monitoring), power strips, dimmers and thermostats as Victron Venus OS (GX) switches with two-way sync, controlled locally (no cloud)",
+  "author": "offgridgalaxy",
+  "license": "MIT",
+  "homepage": "https://github.com/mahonrig/victron-switch-nodes/tree/main/packages/node-red-victron-tuya#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mahonrig/victron-switch-nodes.git",
+    "directory": "packages/node-red-victron-tuya"
+  },
+  "bugs": {
+    "url": "https://github.com/mahonrig/victron-switch-nodes/issues"
+  },
+  "keywords": [
+    "node-red",
+    "victron",
+    "venus-os",
+    "cerbo",
+    "tuya",
+    "smart life",
+    "local",
+    "light",
+    "plug",
+    "dimmer",
+    "thermostat"
+  ],
+  "files": [
+    "nodes",
+    "lib",
+    "examples",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "node-red": {
+    "version": ">=3.0.0",
+    "nodes": {
+      "victron-tuya": "nodes/victron-tuya.js",
+      "victron-tuya-master": "nodes/victron-tuya-master.js"
+    }
+  },
+  "dependencies": {
+    "@offgridgalaxy/victron-virtual-switch-core": "^0.1.3",
+    "debug": "^4.4.0",
+    "qrcode-svg": "^1.1.0",
+    "tuyapi": "^7.7.1"
+  }
+}

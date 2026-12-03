@@ -5,9 +5,17 @@ Users install only the device packages they need.
 
 | Package | What it is |
 |---|---|
-| [`victron-virtual-switch-core`](packages/victron-virtual-switch-core) | Shared library: Venus D-Bus switch device, persistence, cleanup |
-| [`node-red-contrib-victron-wled`](packages/node-red-contrib-victron-wled) | WLED controller → switch with an RGB(W) light and a preset dropdown |
-| [`node-red-contrib-victron-tuya`](packages/node-red-contrib-victron-tuya) | *Tuya Switch*: Tuya Wi-Fi lights, smart plugs (incl. energy monitoring), power strips, dimmers and thermostats → switches, local control only, optional one-time QR key fetch. *Tuya Master Switch*: one GX switch for several of them |
+| [`@offgridgalaxy/node-red-victron-wled`](packages/node-red-victron-wled) | WLED controller → switch with an RGB(W) light and a preset dropdown |
+| [`@offgridgalaxy/node-red-victron-tuya`](packages/node-red-victron-tuya) | *Tuya Switch*: Tuya Wi-Fi lights, smart plugs (incl. energy monitoring), power strips, dimmers and thermostats → switches, local control only, optional one-time QR key fetch. *Tuya Master Switch*: one GX switch for several of them |
+| [`@offgridgalaxy/victron-virtual-switch-core`](packages/victron-virtual-switch-core) | Shared library the device packages use: Venus D-Bus switch device, persistence, cleanup (installed automatically) |
+
+## Install
+
+In Node-RED (on a GX with Venus OS Large, or anywhere that can reach the GX D-Bus): **Manage palette → Install**,
+search for `node-red-victron-tuya` or `node-red-victron-wled`. Or `npm install @offgridgalaxy/node-red-victron-tuya`
+in the Node-RED user directory (`/data/home/nodered/.node-red` on Venus OS Large) and restart Node-RED.
+
+Not affiliated with or endorsed by Victron Energy or Tuya.
 
 ## Development
 
@@ -26,19 +34,19 @@ Real Node-RED + a private D-Bus + fake devices, and a headless-browser test of t
 
 ```
 cd ~/.node-red
-npm install --install-links <repo>/packages/victron-virtual-switch-core <repo>/packages/node-red-contrib-victron-wled
+npm install --install-links <repo>/packages/victron-virtual-switch-core <repo>/packages/node-red-victron-wled
 NODE_RED_DBUS_ADDRESS=<gx-ip>:78 node-red
 ```
 
 Use `--install-links` so the packages are copied rather than symlinked. Otherwise Node-RED resolves
 dependencies from the repo instead of `~/.node-red`.
 
-### Installing on the GX before publishing
+### Installing an unpublished build on the GX
 
 ```
-npm pack -w victron-virtual-switch-core -w node-red-contrib-victron-wled -w node-red-contrib-victron-tuya
+npm pack -w @offgridgalaxy/victron-virtual-switch-core -w @offgridgalaxy/node-red-victron-wled -w @offgridgalaxy/node-red-victron-tuya
 scp *.tgz root@<gx-ip>:/data/home/nodered/.node-red/
-ssh root@<gx-ip> 'cd /data/home/nodered/.node-red && npm install ./victron-virtual-switch-core-*.tgz ./node-red-contrib-victron-wled-*.tgz && svc -t /service/node-red-venus'
+ssh root@<gx-ip> 'cd /data/home/nodered/.node-red && npm install ./offgridgalaxy-victron-virtual-switch-core-*.tgz ./offgridgalaxy-node-red-victron-tuya-*.tgz && svc -t /service/node-red-venus'
 ```
 
 ### Checking on the GX
@@ -48,6 +56,23 @@ dbus-spy                       # look for "Virtual switch" / com.victronenergy.s
 dbus -y com.victronenergy.switch.vsw_<id> /SwitchableOutput/output_1/State GetValue
 ```
 
-### Publishing
+## Releasing
 
-Publish `victron-virtual-switch-core` first. Device packages depend on it by version.
+Packages are published by hand from a machine logged in to npm (`npm login`, account with 2FA).
+
+1. Bump `version` in the package(s) that changed. When the core changes in a way a device package needs, raise
+   that package's `@offgridgalaxy/victron-virtual-switch-core` range too. Keep the core on `0.1.x` for
+   compatible changes so older device packages keep working.
+2. `npm test && npm run lint && npm run e2e`
+3. Check what goes in: `npm pack --dry-run -w <package name>`
+4. Publish, **core first** (the device packages install it from npm):
+   ```
+   npm publish -w @offgridgalaxy/victron-virtual-switch-core
+   npm publish -w @offgridgalaxy/node-red-victron-wled
+   npm publish -w @offgridgalaxy/node-red-victron-tuya
+   ```
+   (only the ones whose version changed; npm asks for a 2FA code each time).
+5. Tag and push: `git tag tuya-v0.7.0 && git push --tags` (`core-v…`, `wled-v…`, `tuya-v…`).
+6. Node-RED Flow Library (flows.nodered.org, sign in with GitHub): a new package is added once with
+   *Add a node*; after each new version, press *request refresh* on the node's page. The Flow Library doesn't pick
+   up npm releases by itself. The core library is not listed there: it is not a node.

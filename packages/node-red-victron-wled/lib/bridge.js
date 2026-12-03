@@ -9,7 +9,7 @@
  */
 const { EventEmitter } = require('events')
 const debug = require('debug')('victron-wled:bridge')
-const { SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const m = require('./mapping')
 
 const LIGHT = 'output_1'

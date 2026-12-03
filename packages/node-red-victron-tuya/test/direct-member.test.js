@@ -5,7 +5,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { SwitchDevice, MasterSwitch, masterOutput } = require('victron-virtual-switch-core')
+const { SwitchDevice, MasterSwitch, masterOutput } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { TuyaMemberRegistry } = require('../lib/members')
 const { TuyaMemberSet } = require('../lib/master-members')
 const { getDirect } = require('../lib/direct-member')

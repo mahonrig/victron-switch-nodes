@@ -7,7 +7,7 @@
  * find a Tuya Switch node for it (byDevice). Changes are announced with the node id and with
  * 'device:<deviceId>'.
  */
-const { MemberRegistry } = require('victron-virtual-switch-core')
+const { MemberRegistry } = require('@offgridgalaxy/victron-virtual-switch-core')
 
 class TuyaMemberRegistry extends MemberRegistry {
   register (id, member) {

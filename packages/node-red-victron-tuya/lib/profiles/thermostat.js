@@ -15,7 +15,7 @@
  * Venus: output_1 = on/off (type 1) for DP 1, output_2 = temperature setpoint (type 3) with the
  * measured temperature as Measurement. The GX's setpoint control has no on/off of its own.
  */
-const { SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const u = require('./util')
 
 const DP = { POWER: '1', SET: '2', CURRENT: '3' }

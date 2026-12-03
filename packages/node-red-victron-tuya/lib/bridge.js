@@ -1,6 +1,6 @@
 /**
  * Two-way sync between a Venus OS SwitchDevice and a TuyaClient, through a device profile
- * (lib/profiles). Same approach as node-red-contrib-victron-wled's bridge:
+ * (lib/profiles). Same approach as the WLED package's bridge:
  * - device DPs → profile.toVenus → device.set (never echoes back as a user change)
  * - GX/VRM changes ('userChange') → profile.toTuya → client.set
  * - while the user is changing things (a command less than settleMs ago), device pushes are

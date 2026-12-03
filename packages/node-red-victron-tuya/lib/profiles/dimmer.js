@@ -12,7 +12,7 @@
  * Venus: one dimmable switch (type 2): State ↔ DP 1, Dimming 1-100 % ↔ DP 2.
  * Settings DPs can still be sent with a raw { dps: { "3": 100 } } input.
  */
-const { SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const u = require('./util')
 
 const DP = { SWITCH: '1', BRIGHT: '2', LED_TYPE: '4' }

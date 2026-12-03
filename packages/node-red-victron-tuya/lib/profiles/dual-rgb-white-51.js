@@ -10,7 +10,7 @@
  *
  * Venus: output_1 = RGB colour wheel (type 11), output_2 = CCT wheel (type 12).
  */
-const { color, SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { color, SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const u = require('./util')
 
 const DP_SWITCH = '20'

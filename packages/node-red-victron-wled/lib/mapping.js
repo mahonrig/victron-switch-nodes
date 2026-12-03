@@ -6,7 +6,7 @@
  *   output_2 (dropdown): Dimming = index into ['Solid', ...preset names]
  * WLED side: https://kno.wled.ge/interfaces/json-api/
  */
-const { color } = require('victron-virtual-switch-core')
+const { color } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { hsbToRgb, rgbToHsb, rgbToHex, hexToRgb, clamp } = color
 
 const SOLID_LABEL = 'Solid'

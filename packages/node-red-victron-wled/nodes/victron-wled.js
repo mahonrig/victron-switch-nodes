@@ -4,7 +4,7 @@
  *   output_2: preset dropdown ("Solid" + the presets stored on the WLED), optional
  * and keeps both sides in sync over WLED's WebSocket.
  */
-const { createSwitchDevice, SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { createSwitchDevice, SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { WledClient, normaliseHost } = require('../lib/wled-client')
 const { WledVenusBridge } = require('../lib/bridge')
 const { hasWhiteChannel } = require('../lib/mapping')

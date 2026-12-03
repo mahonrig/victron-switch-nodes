@@ -1,0 +1,118 @@
+[
+  {
+    "id": "c3c0de0000000001",
+    "type": "victron-tuya",
+    "name": "Saloon light",
+    "deviceId": "",
+    "ip": "192.168.1.61",
+    "port": 6668,
+    "version": "auto",
+    "profile": "standard-light",
+    "dpIds": "20,21,22,23,24",
+    "category": "dj",
+    "group": "Lighting",
+    "showUi": 0,
+    "output1Name": "",
+    "output2Name": "",
+    "kelvinMin": 2200,
+    "kelvinMax": 6500,
+    "outputs": 1,
+    "x": 420,
+    "y": 60,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "c3c0de0000000002",
+    "type": "victron-tuya",
+    "name": "Saloon lamp plug",
+    "deviceId": "",
+    "ip": "192.168.1.62",
+    "port": 6668,
+    "version": "auto",
+    "profile": "switch-plug",
+    "dpIds": "1,9,38",
+    "category": "cz",
+    "group": "Lighting",
+    "showUi": 0,
+    "output1Name": "",
+    "output2Name": "",
+    "outputs": 1,
+    "x": 430,
+    "y": 120,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "c3c0de0000000003",
+    "type": "victron-tuya-master",
+    "name": "Saloon",
+    "layout": "single",
+    "mode": "dimmer",
+    "output1Name": "",
+    "output2Name": "",
+    "members": "[{\"node\": \"c3c0de0000000001\", \"part\": \"both\"}, {\"node\": \"c3c0de0000000002\", \"part\": \"both\"}]",
+    "group": "Lighting",
+    "showUi": 1,
+    "outputs": 1,
+    "x": 420,
+    "y": 200,
+    "wires": [
+      [
+        "c3c0de0000000006"
+      ]
+    ]
+  },
+  {
+    "id": "c3c0de0000000004",
+    "type": "inject",
+    "name": "All off",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "payload": "false",
+    "payloadType": "bool",
+    "x": 170,
+    "y": 180,
+    "wires": [
+      [
+        "c3c0de0000000003"
+      ]
+    ]
+  },
+  {
+    "id": "c3c0de0000000005",
+    "type": "inject",
+    "name": "On at 60%",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "payload": "{\"on\":true,\"brightness\":60}",
+    "payloadType": "json",
+    "x": 170,
+    "y": 220,
+    "wires": [
+      [
+        "c3c0de0000000003"
+      ]
+    ]
+  },
+  {
+    "id": "c3c0de0000000006",
+    "type": "debug",
+    "name": "Master state",
+    "active": true,
+    "tosidebar": true,
+    "complete": "true",
+    "targetType": "full",
+    "x": 640,
+    "y": 200,
+    "wires": []
+  }
+]

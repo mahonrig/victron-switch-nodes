@@ -19,7 +19,7 @@
  * Venus: one on/off switch (type 1) per socket.
  * Settings DPs can still be sent with a raw { dps: { "38": "memory" } } input.
  */
-const { SWITCH_TYPE } = require('victron-virtual-switch-core')
+const { SWITCH_TYPE } = require('@offgridgalaxy/victron-virtual-switch-core')
 const u = require('./util')
 
 const SOCKET_DPS = ['1', '2', '3', '4', '5', '6']

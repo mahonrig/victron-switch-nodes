@@ -7,7 +7,7 @@
  *   split   two GX switches like an RGB + white Tuya Switch node: an RGB colour wheel for the
  *           members' RGB parts and a white CCT wheel for their white parts
  */
-const { createSwitchDevice, MasterSwitch, masterOutput, MASTER_MODES } = require('victron-virtual-switch-core')
+const { createSwitchDevice, MasterSwitch, masterOutput, MASTER_MODES } = require('@offgridgalaxy/victron-virtual-switch-core')
 const members = require('../lib/members')
 const { TuyaMemberSet } = require('../lib/master-members')
 

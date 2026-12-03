@@ -5,7 +5,7 @@
  * from the editor, once, to read the device's id and local key.
  */
 const QRCode = require('qrcode-svg')
-const { createSwitchDevice } = require('victron-virtual-switch-core')
+const { createSwitchDevice } = require('@offgridgalaxy/victron-virtual-switch-core')
 const { TuyaClient } = require('../lib/tuya-client')
 const { TuyaVenusBridge } = require('../lib/bridge')
 const { getProfile, detectProfile, listProfiles, allSignatureDps } = require('../lib/profiles')

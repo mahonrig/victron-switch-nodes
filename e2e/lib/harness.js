@@ -148,8 +148,8 @@ class Harness {
       flowFile: 'flows.json',
       credentialSecret: 'e2e-only',
       nodesDir: [
-        path.join(REPO, 'packages', 'node-red-contrib-victron-wled'),
-        path.join(REPO, 'packages', 'node-red-contrib-victron-tuya')
+        path.join(REPO, 'packages', 'node-red-victron-wled'),
+        path.join(REPO, 'packages', 'node-red-victron-tuya')
       ],
       logging: { console: { level: 'info' } },
       editorTheme: { tours: false }
