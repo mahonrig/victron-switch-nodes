@@ -47,7 +47,7 @@ module.exports = function (RED) {
   }
 
   RED.nodes.registerType('victron-tuya-account', VictronTuyaAccountNode, {
-    credentials: { keys: { type: 'password' } }
+    credentials: { keys: { type: 'password' }, userCode: { type: 'text' } }
   })
 
   /** Local key for a device node's config: from its Smart Life account, or its own credential. */

@@ -189,7 +189,7 @@ module.exports = async function (h, check) {
     // 5. account: QR flow (canned cloud replies)
     await p.evaluate(() => RED.editor.editConfig('', 'victron-tuya-account', 'acct1'))
     await p.waitForSelector('#victron-tuya-qr-start', { timeout: 15000 })
-    await p.type('#victron-tuya-usercode', 'abc123')
+    await p.type('#node-config-input-userCode', 'abc123')
     await click('#victron-tuya-qr-start')
     await p.waitForSelector('#fakeqr', { timeout: 10000 })
     check('account: QR code shown', true)
@@ -205,6 +205,70 @@ module.exports = async function (h, check) {
     const acctSaved = await p.evaluate(() => { const n = RED.nodes.node('acct1'); return { devices: JSON.parse(n.devices), keyInDevices: n.devices.includes('nnnnnnnnnnnnnnnn') } })
     check('account: Update saves the device list', acctSaved.devices.length === 1 && acctSaved.devices[0].name === 'Deck light', acctSaved)
     check("account: the key is not in the flow's device list", !acctSaved.keyInDevices, acctSaved)
+
+    // 6. the user code is remembered: reopen, deploy, reload the editor
+    const userCodeShown = async () => {
+      await p.evaluate(() => RED.editor.editConfig('', 'victron-tuya-account', 'acct1'))
+      await p.waitForSelector('#node-config-input-userCode', { timeout: 15000 })
+      await sleep(500)
+      const v = await p.evaluate(() => $('#node-config-input-userCode').val())
+      await click('#node-config-dialog-cancel')
+      await sleep(500)
+      return v
+    }
+    check('account: the user code is filled in when reopened', (await userCodeShown()) === 'abc123')
+    const deployed = await p.evaluate(() => new Promise(resolve => {
+      RED.events.on('deploy', () => resolve(true))
+      RED.deploy.save ? RED.deploy.save() : $('#red-ui-header-button-deploy').trigger('click')
+      setTimeout(() => resolve(false), 10000)
+    }))
+    check('editor: deploy', deployed)
+    await sleep(1500)
+    await p.reload({ waitUntil: 'networkidle2' })
+    await p.waitForFunction(() => window.RED && RED.nodes && RED.nodes.node('acct1'), { timeout: 30000 })
+    check('account: the user code is still filled in after deploy and reload', (await userCodeShown()) === 'abc123')
+    const flowsText = await p.evaluate(() => fetch('flows', { headers: { 'Node-RED-API-Version': 'v2' } }).then(r => r.text()))
+    check('account: the user code is not in the flow (credentials only)', !flowsText.includes('abc123'))
+
+    // 7. output label and a new node's account
+    const labels = await p.evaluate(() => {
+      const def = RED.nodes.getType('victron-tuya')
+      return {
+        plug: def.outputLabels.call({ profile: 'switch-plug' }, 0),
+        standard: def.outputLabels.call({ profile: 'standard-light' }, 0),
+        dual: [0, 1].map(i => def.outputLabels.call({ profile: 'dual-rgb-white-51' }, i))
+      }
+    })
+    check('switch node: output label is "state" (RGB/white for RGB + white lights)', labels.plug === 'state' && labels.standard === 'state' && labels.dual.join() === 'RGB,white', labels)
+    const newNode = await p.evaluate(() => {
+      // like dropping a new node from the palette: defaults applied, no account, no device yet
+      const r = RED.nodes.import([{ id: 'newTuya', type: 'victron-tuya', z: RED.workspaces.active(), x: 200, y: 300, wires: [[]] }], { applyNodeDefaults: true, markChanged: true })
+      RED.view.redraw(true)
+      return !!r && !!RED.nodes.node('newTuya')
+    })
+    await sleep(500)
+    await p.evaluate(() => RED.editor.edit(RED.nodes.node('newTuya')))
+    await p.waitForSelector('#victron-tuya-device-pick', { timeout: 15000 })
+    await sleep(800)
+    const fresh = await p.evaluate(() => ({
+      account: $('#node-input-account').val(),
+      pickerVisible: $('#victron-tuya-device-pick').is(':visible'),
+      keyHidden: !$('#node-input-localKey').is(':visible')
+    }))
+    check('switch node: a new node gets the first account', newNode && fresh.account === 'acct1' && fresh.pickerVisible && fresh.keyHidden, fresh)
+    await click('#node-dialog-cancel')
+    await sleep(500)
+    await p.evaluate(() => {
+      RED.nodes.import([{ id: 'manualTuya', type: 'victron-tuya', z: RED.workspaces.active(), name: 'Manual', account: '', deviceId: 'devMANUALxxxxxxxxxxxxx', ip: '127.0.0.1', profile: 'switch-plug', x: 200, y: 360, wires: [[]] }], { applyNodeDefaults: true, markChanged: true })
+      RED.view.redraw(true)
+    })
+    await sleep(500)
+    await p.evaluate(() => RED.editor.edit(RED.nodes.node('manualTuya')))
+    await p.waitForSelector('#node-input-localKey', { timeout: 15000 })
+    await sleep(800)
+    const manual = await p.evaluate(() => ({ account: $('#node-input-account').val(), keyVisible: $('#node-input-localKey').is(':visible') }))
+    check('switch node: a saved node with a manual key keeps it (no account forced)', (manual.account === '_ADD_' || !manual.account) && manual.keyVisible, manual)
+    await click('#node-dialog-cancel')
   } finally {
     await browser.close()
     await lights.close()

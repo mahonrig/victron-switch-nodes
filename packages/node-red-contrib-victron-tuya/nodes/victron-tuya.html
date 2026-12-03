@@ -16,10 +16,13 @@
       defaults: {
         name: { value: '' },
         devices: { value: '[]' },
-        fetchedAt: { value: '' }
+        fetchedAt: { value: '' },
+        clientId: { value: '' }, // empty = Home Assistant's registered client ID
+        schema: { value: '' }
       },
       credentials: {
-        keys: { type: 'password' }
+        keys: { type: 'password' },
+        userCode: { type: 'text' } // remembered for the next refresh; kept out of exported flows
       },
       label: function () {
         let n = 0
@@ -60,9 +63,9 @@
 
         $('#victron-tuya-qr-start').on('click', function () {
           stopPolling()
-          const userCode = $('#victron-tuya-usercode').val().trim()
-          const clientId = $('#victron-tuya-clientid').val().trim() || HA_CLIENT_ID
-          const schema = $('#victron-tuya-schema').val().trim() || HA_SCHEMA
+          const userCode = $('#node-config-input-userCode').val().trim()
+          const clientId = $('#node-config-input-clientId').val().trim() || HA_CLIENT_ID
+          const schema = $('#node-config-input-schema').val().trim() || HA_SCHEMA
           $('#victron-tuya-qr').empty()
           $('#victron-tuya-qr-retry').hide()
           qrStatus('Requesting QR code…')
@@ -168,7 +171,7 @@
       paletteLabel: 'Tuya Switch',
       outputLabels: function (i) {
         if (this.profile === 'dual-rgb-white-51') return ['RGB', 'white'][i]
-        return 'light state'
+        return 'state'
       },
       label: function () {
         return this.name || 'Tuya Switch'
@@ -253,7 +256,17 @@
           if (specDpIds.length) post('victron-tuya/detect', { category: d.category, dpIds: specDpIds }).done(applySuggestion)
           $('#victron-tuya-test-result').text(`Selected ${d.name}. Find its IP (🔍) or enter it, then press Test.`)
         })
-        setTimeout(accountChanged, 0) // after Node-RED has filled the config-node select
+        setTimeout(function () { // after Node-RED has filled the config-node select
+          // a new node gets the first Smart Life account (nodes saved without one keep their manual key)
+          if (!node.account && !node.deviceId) {
+            let first = null
+            RED.nodes.eachConfig(function (n) {
+              if (!first && n.type === 'victron-tuya-account') first = n.id
+            })
+            if (first) $('#node-input-account').val(first)
+          }
+          accountChanged()
+        }, 0)
 
         // ---- LAN discovery & test ----------------------------------------------------
         $('#victron-tuya-discover').on('click', function () {
@@ -421,8 +434,8 @@
 
   <h4>Fetch from Smart Life <span style="font-weight: normal; font-size: 0.85em">(again only for new or re-paired devices)</span></h4>
   <div class="form-row">
-    <label for="victron-tuya-usercode"><i class="fa fa-user"></i> User code</label>
-    <input type="text" id="victron-tuya-usercode" placeholder="App: Me → Settings → Account and Security → User Code" style="width: 55%">
+    <label for="node-config-input-userCode"><i class="fa fa-user"></i> User code</label>
+    <input type="text" id="node-config-input-userCode" placeholder="App: Me → Settings → Account and Security → User Code" style="width: 55%">
     <button type="button" id="victron-tuya-qr-start" class="red-ui-button"><i class="fa fa-qrcode"></i> QR code</button>
   </div>
   <div class="form-row">
@@ -431,12 +444,12 @@
   </div>
   <div id="victron-tuya-advanced" style="display: none">
     <div class="form-row">
-      <label for="victron-tuya-clientid">Client ID</label>
-      <input type="text" id="victron-tuya-clientid" placeholder="HA_3y9q4ak7g4ephrvke">
+      <label for="node-config-input-clientId">Client ID</label>
+      <input type="text" id="node-config-input-clientId" placeholder="HA_3y9q4ak7g4ephrvke">
     </div>
     <div class="form-row">
-      <label for="victron-tuya-schema">Schema</label>
-      <input type="text" id="victron-tuya-schema" placeholder="haauthorize">
+      <label for="node-config-input-schema">Schema</label>
+      <input type="text" id="node-config-input-schema" placeholder="haauthorize">
     </div>
     <div class="form-tips">The QR login is Tuya's "device sharing" login. It needs a client ID registered with Tuya;
       the default is the one Home Assistant registered, the only one known to work. It is used only to read the
@@ -460,7 +473,8 @@
   <p>Enter the <i>User code</i> from the app (Me → Settings → Account and Security → User Code), press
     <i>QR code</i>, scan it with the app and confirm. The node logs in, reads the devices, and logs out again.
     No cloud tokens are kept: the device list is stored in the flow and the keys in Node-RED's encrypted
-    credentials (not included when exporting the flow).</p>
+    credentials (not included when exporting the flow). The user code is remembered (also as an encrypted
+    credential), so the next refresh only needs the scan.</p>
   <p>Fetch again only after adding a new device to the app, or after re-pairing one (which changes its key).
     All device nodes using this account pick up the new keys on the next deploy.</p>
 </script>
