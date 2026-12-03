@@ -49,6 +49,21 @@ scp *.tgz root@<gx-ip>:/data/home/nodered/.node-red/
 ssh root@<gx-ip> 'cd /data/home/nodered/.node-red && npm install ./offgridgalaxy-victron-virtual-switch-core-*.tgz ./offgridgalaxy-node-red-victron-tuya-*.tgz && svc -t /service/node-red-venus'
 ```
 
+### Moving from the early tarball installs
+
+Before the packages were published they were installed from tarballs as `node-red-contrib-victron-tuya`,
+`node-red-contrib-victron-wled` and `victron-virtual-switch-core`. The palette manager won't remove a package whose
+nodes are in use, so swap them from a shell with Node-RED stopped. The node types are the same, so flows, the
+account's keys and the GX state are kept:
+
+```
+svc -d /service/node-red-venus      # Venus OS; elsewhere stop Node-RED your usual way
+cd /data/home/nodered/.node-red     # the Node-RED user directory
+npm uninstall node-red-contrib-victron-tuya node-red-contrib-victron-wled victron-virtual-switch-core
+npm install @offgridgalaxy/node-red-victron-tuya @offgridgalaxy/node-red-victron-wled
+svc -u /service/node-red-venus
+```
+
 ### Checking on the GX
 
 ```

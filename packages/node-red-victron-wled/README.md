@@ -32,20 +32,6 @@ npm install @offgridgalaxy/node-red-victron-wled
 
 Then restart Node-RED. The shared library `@offgridgalaxy/victron-virtual-switch-core` is installed automatically.
 
-Moving from the earlier `node-red-contrib-victron-wled` tarball? The palette manager won't
-remove a package whose nodes are in use, so swap them from a shell with Node-RED stopped. Flows, settings and the GX state are kept:
-
-```
-svc -d /service/node-red-venus      # Venus OS; elsewhere stop Node-RED your usual way
-cd /data/home/nodered/.node-red     # your Node-RED user directory
-npm uninstall node-red-contrib-victron-wled victron-virtual-switch-core
-npm install @offgridgalaxy/node-red-victron-wled
-svc -u /service/node-red-venus
-```
-
-Using both the Tuya and WLED packages? Uninstall all three old packages in the same step:
-`npm uninstall node-red-contrib-victron-tuya node-red-contrib-victron-wled victron-virtual-switch-core`.
-
 ### Running Node-RED somewhere other than the GX
 
 Enable D-Bus over TCP on the GX (see the node-red-contrib-victron docs, *InsecureDbusOverTcp*), then start Node-RED with:
