@@ -78,6 +78,7 @@ module.exports = function (RED) {
     if (error) return fail(error)
 
     const name = config.name || 'Tuya Switch'
+    const num = v => v === undefined || v === null || String(v).trim() === '' ? undefined : Number(v) // blank = default
     const cfg = {
       name,
       group: config.group || '',
@@ -86,7 +87,12 @@ module.exports = function (RED) {
       output1Name: config.output1Name,
       output2Name: config.output2Name,
       kelvinMin: Number(config.kelvinMin) || 2200,
-      kelvinMax: Number(config.kelvinMax) || 6500
+      kelvinMax: Number(config.kelvinMax) || 6500,
+      pollSeconds: num(config.pollSeconds) ?? 15, // energy plugs: how often to ask for the readings (0 = never)
+      tempScale: config.tempScale || 'auto', // thermostats: device unit, 1 / 2 / 10 = °C × scale
+      setpointMin: num(config.setpointMin),
+      setpointMax: num(config.setpointMax),
+      setpointStep: num(config.setpointStep)
     }
 
     let client
@@ -239,7 +245,9 @@ module.exports = function (RED) {
     const dpIds = [...new Set([...live, ...spec])].sort((a, b) => a - b)
     const values = { ...Object.fromEntries(dpIds.map(k => [k, undefined])), ...(liveDps || {}) }
     const best = detectProfile(category, values)
-    return { dpIds, liveDpIds: live, specDpIds: spec, profile: best ? best.profile.id : null, profileLabel: best ? best.profile.label : null }
+    const p = best && best.profile
+    const suggestedConfig = p && typeof p.configFromDps === 'function' ? p.configFromDps(liveDps || {}) : {}
+    return { dpIds, liveDpIds: live, specDpIds: spec, profile: p ? p.id : null, profileLabel: p ? p.label : null, suggestedConfig }
   }
 
   RED.httpAdmin.post('/victron-tuya/detect', perm, (req, res) => {

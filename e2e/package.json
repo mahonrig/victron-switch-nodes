@@ -5,8 +5,9 @@
   "scripts": {
     "editor": "node run.js editor",
     "tuya": "node run.js tuya",
+    "tuya-devices": "node run.js tuya-devices",
     "wled": "node run.js wled",
-    "all": "node run.js wled tuya editor",
+    "all": "node run.js wled tuya tuya-devices editor",
     "install-browser": "puppeteer browsers install chrome-headless-shell"
   },
   "dependencies": {

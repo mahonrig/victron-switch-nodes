@@ -12,7 +12,7 @@ const debug = require('debug')('victron-tuya:bridge')
 // conversion rounding between Tuya 0-1000 / Kelvin and Venus 0-100 / Kelvin
 const LIGHT_TOLERANCE = [2, 1, 1, 1, 10]
 
-function nearlyEqual (a, b, key) {
+function nearlyEqual (a, b, key, dimmingTolerance = 1) {
   if (key === 'LightControls') {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
       a.every((v, i) => {
@@ -20,12 +20,12 @@ function nearlyEqual (a, b, key) {
         return (i === 0 ? Math.min(d, 360 - d) : d) <= LIGHT_TOLERANCE[i]
       })
   }
-  if (key === 'Dimming') return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1
+  if (key === 'Dimming') return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= dimmingTolerance
   return false
 }
 
 class TuyaVenusBridge extends EventEmitter {
-  constructor ({ device, client, profile, config = {}, settleMs = 750, commandWaitMs = 5000 }) {
+  constructor ({ device, client, profile, config = {}, settleMs = 750, commandWaitMs = 5000, pollMs }) {
     super()
     this.device = device
     this.client = client
@@ -33,6 +33,10 @@ class TuyaVenusBridge extends EventEmitter {
     this.config = config
     this.settleMs = settleMs
     this.commandWaitMs = commandWaitMs
+    // readings some devices only report when asked (energy plugs): profile.pollDps, every pollMs
+    this.pollDps = typeof profile.pollDps === 'function' ? profile.pollDps(config) : []
+    this.pollMs = pollMs ?? (config.pollSeconds !== undefined && config.pollSeconds !== '' ? Number(config.pollSeconds) * 1000 : 15000)
+    this._pollTimer = null
     this._queued = [] // commands waiting for the device's state (see _whenReady)
     this._queueTimer = null
     this.ctx = profile.createContext()
@@ -72,6 +76,7 @@ class TuyaVenusBridge extends EventEmitter {
   stop () {
     clearTimeout(this._settleTimer)
     clearTimeout(this._queueTimer)
+    this._stopPolling()
     this._queued = []
     this.client.removeListener('dps', this._handlers.dps)
     this.client.removeListener('connected', this._handlers.connected)
@@ -88,12 +93,28 @@ class TuyaVenusBridge extends EventEmitter {
   _onConnected (version) {
     this.online = true
     this.emit('online', true, version)
+    this._startPolling()
   }
 
   _onDisconnected () {
     this.online = false
+    this._stopPolling()
     this._setOnline(false)
     this.emit('online', false)
+  }
+
+  _startPolling () {
+    this._stopPolling()
+    if (!this.pollDps.length || !(this.pollMs > 0) || typeof this.client.requestDps !== 'function') return
+    this._pollTimer = setInterval(() => {
+      if (this.client.connected) Promise.resolve(this.client.requestDps(this.pollDps)).catch(() => {})
+    }, Math.max(this.pollMs, 2000))
+    if (this._pollTimer.unref) this._pollTimer.unref()
+  }
+
+  _stopPolling () {
+    clearInterval(this._pollTimer)
+    this._pollTimer = null
   }
 
   _onDps (full) {
@@ -116,7 +137,7 @@ class TuyaVenusBridge extends EventEmitter {
       const update = {}
       for (const [prop, v] of Object.entries(vals)) {
         const current = this.device.get(key, prop)
-        if (!nearlyEqual(current, v, prop)) update[prop] = v
+        if (!nearlyEqual(current, v, prop, this.profile.dimmingTolerance)) update[prop] = v
       }
       this._safe(() => this.device.set(key, update))
       if (this.online) this._safe(() => this.device.setOnline(key, true))

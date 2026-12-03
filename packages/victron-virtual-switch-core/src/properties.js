@@ -32,7 +32,8 @@ const OUTPUT_KEY_RE = /^[A-Za-z0-9_]+$/
 
 /**
  * Normalise and validate an output definition.
- * @param {object} output { key, type, customName, group, showUi, validTypes, labels, min, max, unit }
+ * @param {object} output { key, type, customName, group, showUi, validTypes, labels, min, max, step, unit,
+ *   measurement } (measurement: temperature setpoint outputs also publish a Measurement in °C)
  */
 function normaliseOutput (output) {
   if (!output || !OUTPUT_KEY_RE.test(output.key || '')) {
@@ -54,7 +55,9 @@ function normaliseOutput (output) {
     labels: Array.isArray(output.labels) ? output.labels.map(String) : [],
     min: output.min,
     max: output.max,
-    unit: output.unit || ''
+    step: output.step,
+    unit: output.unit || '',
+    measurement: !!output.measurement
   }
 }
 
@@ -107,6 +110,19 @@ function addOutputProperties (output, ifaceDesc, iface) {
     declare('Settings/DimmingMax', { type: 'd' }, max)
     declare('Settings/StepSize', { type: 'd' }, 1)
     declare('Settings/Unit', { type: 's' }, o.unit)
+  }
+
+  if (o.type === SWITCH_TYPE.TEMPERATURE_SETPOINT) {
+    // The GX shows a setpoint slider (Dimming, °C) and, when present, the measured temperature
+    // beside it. It has no on/off control: State stays unused.
+    const min = Number(o.min ?? 5)
+    const max = Number(o.max ?? 35)
+    const step = Number(o.step ?? 0.5)
+    declare('Dimming', { type: 'd', min, max, format: v => v != null ? v.toFixed(1) + '°C' : '', persist: true }, min)
+    declare('Settings/DimmingMin', { type: 'd' }, min)
+    declare('Settings/DimmingMax', { type: 'd' }, max)
+    declare('Settings/StepSize', { type: 'd' }, step)
+    if (o.measurement) declare('Measurement', { type: 'd', format: v => v != null ? v.toFixed(1) + '°C' : '' }, null)
   }
 
   if (o.type === SWITCH_TYPE.DROPDOWN) {

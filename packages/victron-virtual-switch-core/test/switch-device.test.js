@@ -201,3 +201,29 @@ test('orphan cleanup removes only stale vsw_ entries', async () => {
   expect(dbus.buses[0].removedSettings).toEqual(['/Settings/Devices/vsw_gone/ClassAndVrmInstance'])
   await dev.close()
 })
+
+test('temperature setpoint outputs publish the setpoint range and a measurement', async () => {
+  const dev = make({
+    outputs: [
+      { key: 'output_1', type: SWITCH_TYPE.TOGGLE, customName: 'Heater' },
+      { key: 'output_2', type: SWITCH_TYPE.TEMPERATURE_SETPOINT, min: 10, max: 30, step: 0.5, measurement: true, customName: 'Heater setpoint' }
+    ]
+  })
+  await dev.ready
+  const bus = dbus.buses[0]
+  expect(dev.get('output_2', 'Settings/Type')).toBe(3)
+  expect(dev.get('output_2', 'Settings/DimmingMin')).toBe(10)
+  expect(dev.get('output_2', 'Settings/DimmingMax')).toBe(30)
+  expect(dev.get('output_2', 'Settings/StepSize')).toBe(0.5)
+  expect(dev.get('output_2', 'Dimming')).toBe(10)
+  expect(bus.exported['/SwitchableOutput/output_2/Measurement']).toBeDefined()
+  expect(bus.exported['/SwitchableOutput/output_1/Measurement']).toBeUndefined()
+
+  const changes = []
+  dev.on('userChange', (key, c) => changes.push([key, c]))
+  dev.set('output_2', { Measurement: 18.5, Dimming: 21 })
+  expect(changes).toEqual([])
+  expect(bus.gxSetValue('SwitchableOutput/output_2/Dimming', 'd', 22.5)).toBe(0)
+  expect(changes).toEqual([['output_2', { Dimming: 22.5 }]])
+  await dev.close()
+})

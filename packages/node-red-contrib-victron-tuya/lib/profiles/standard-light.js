@@ -121,6 +121,8 @@ module.exports = {
     if (!ids.includes(DP.SWITCH) || !(ids.includes(DP.BRIGHT) || ids.includes(DP.COLOUR))) return 0
     // DP 51 means the RGB + white mix light: its DP 20-24 alone can't drive both parts
     if (ids.includes('51')) return 0
+    // DP 1 + 19: an energy-monitoring plug (DP 20 voltage, 21-25 calibration), not a light
+    if (ids.includes('1') && ids.includes('19')) return 0
     return 4 + (ids.includes(DP.MODE) ? 2 : 0) + (category === 'dj' ? 2 : 0)
   },
 

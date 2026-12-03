@@ -1,6 +1,6 @@
 {
   "name": "victron-virtual-switch-core",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Library for publishing multi-output virtual switch devices on Victron Venus OS D-Bus, for use by device-specific Node-RED nodes",
   "main": "src/index.js",
   "license": "MIT",

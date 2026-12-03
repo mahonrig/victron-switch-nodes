@@ -344,3 +344,166 @@ describe('switch-plug', () => {
     expect(plug.statusText(plug.normalised(ctx, single))).toBe('Off')
   })
 })
+
+describe('switch-plug energy monitoring', () => {
+  const plug = require('../lib/profiles/switch-plug')
+  // DP lists from make-all/tuya-local's smartplugv2_energy, smartplugv1 and dual_power_monitor
+  const v2 = { name: 'Heater plug', dpIds: ['1', '9', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26'] }
+  const v2dual = { name: 'Dual', dpIds: ['1', '2', '9', '10', '17', '18', '19', '20'] }
+  const v1 = { name: 'Old plug', dpIds: ['1', '2', '4', '5', '6', '7'] }
+  const v1dual = { name: 'Old dual', dpIds: ['1', '2', '6', '7', '8', '9'] }
+  const strip6 = { name: 'Strip', dpIds: ['1', '2', '3', '4', '5', '6', '9'] }
+
+  test('sockets come from the energy layout (a v1 countdown or reading is not a socket)', () => {
+    expect(plug.sockets(v2)).toEqual(['1'])
+    expect(plug.sockets(v2dual)).toEqual(['1', '2'])
+    expect(plug.sockets(v1)).toEqual(['1'])
+    expect(plug.sockets(v1dual)).toEqual(['1', '2'])
+    expect(plug.sockets(strip6)).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(plug.energyLayout(strip6)).toBeNull()
+    expect(plug.pollDps(strip6)).toEqual([])
+    expect(plug.pollDps(v2).sort()).toEqual(['17', '18', '19', '20'])
+  })
+
+  test('v2 readings are scaled to W, V, A and kWh and shown in the status', () => {
+    const ctx = plug.createContext()
+    const venus = plug.toVenus({ 1: true, 9: 0, 17: 12, 18: 6312, 19: 15037, 20: 1203 }, ctx, v2)
+    expect(venus).toEqual({ output_1: { State: 1 } })
+    const norm = plug.normalised(ctx, v2)
+    expect(norm).toEqual({ on: true, power: 1503.7, voltage: 120.3, current: 6.312, energy: 0.012 })
+    expect(plug.statusText(norm)).toBe('On · 1503.7 W')
+    // a later partial report only updates what it carries
+    plug.toVenus({ 19: 0 }, ctx, v2)
+    expect(plug.normalised(ctx, v2).power).toBe(0)
+    expect(plug.normalised(ctx, v2).voltage).toBe(120.3)
+  })
+
+  test('v1 and v1 dual layouts', () => {
+    let ctx = plug.createContext()
+    plug.toVenus({ 1: false, 2: 0, 4: 250, 5: 290, 6: 2301 }, ctx, v1)
+    expect(plug.normalised(ctx, v1)).toEqual({ on: false, power: 29, voltage: 230.1, current: 0.25 })
+    ctx = plug.createContext()
+    expect(plug.toVenus({ 1: true, 2: false, 6: 3, 7: 100, 8: 115, 9: 2300 }, ctx, v1dual)).toEqual({ output_1: { State: 1 }, output_2: { State: 0 } })
+    expect(plug.normalised(ctx, v1dual)).toEqual({ on: true, sockets: [true, false], power: 11.5, voltage: 230, current: 0.1, energy: 0.003 })
+    expect(plug.fromInput(false, ctx, v1)).toEqual({ 1: false }) // DP 2 is the countdown here, not a socket
+  })
+
+  test('energy plugs are detected; dimmers, thermostats and lights are not plugs', () => {
+    expect(detectProfile('cz', v2.dpIds).profile.id).toBe('switch-plug')
+    expect(detectProfile('', { 1: true, 17: 0, 18: 0, 19: 0, 20: 1200 }).profile.id).toBe('switch-plug')
+    expect(plug.detect('tgq', ['1', '2'])).toBe(0)
+    expect(plug.detect('wk', ['1', '2', '3'])).toBe(0)
+    expect(plug.detect('dj', ['1', '20', '21'])).toBe(0)
+    expect(plug.detect('', ['1', '20'])).toBe(0) // DP 20 without DP 19 is a light's switch
+  })
+})
+
+describe('dimmer', () => {
+  const dim = require('../lib/profiles/dimmer')
+  const cfg = { name: 'Saloon dimmer', group: 'Lighting' }
+  const live = { 1: true, 2: 500, 3: 10, 4: 'led', 5: 1000, 6: 0 }
+
+  test('detection: by category, or by its brightness + LED type DPs', () => {
+    expect(detectProfile('tgq', live).profile.id).toBe('dimmer')
+    expect(detectProfile('tgkg', ['1', '2', '3']).profile.id).toBe('dimmer')
+    expect(detectProfile('', live).profile.id).toBe('dimmer')
+    expect(dim.detect('', ['1', '2'], { 1: true, 2: false })).toBe(0) // a two-socket strip
+    expect(dim.detect('', ['1', '2'], { 1: true, 2: 500 })).toBe(0) // no LED type: not sure
+    expect(dim.detect('cz', ['1'], {})).toBe(0)
+  })
+
+  test('one dimmable output; DP 2 10-1000 ↔ 1-100 %', () => {
+    expect(dim.outputs(cfg)).toEqual([{ key: 'output_1', type: 2, customName: 'Saloon dimmer', group: 'Lighting', showUi: 1 }])
+    const ctx = dim.createContext()
+    expect(dim.toVenus(live, ctx, cfg)).toEqual({ output_1: { State: 1, Dimming: 50 } })
+    expect(dim.toVenus({ 2: 10 }, ctx, cfg).output_1.Dimming).toBe(1)
+    expect(dim.toTuya('output_1', { Dimming: 75 }, ctx, cfg)).toEqual({ 2: 750 })
+    expect(dim.toTuya('output_1', { State: 0 }, ctx, cfg)).toEqual({ 1: false })
+    expect(dim.toTuya('output_1', { Dimming: 0 }, ctx, cfg)).toEqual({ 2: 10 })
+    expect(dim.toTuya('output_2', { State: 1 }, ctx, cfg)).toBeNull()
+  })
+
+  test('node input, master and output', () => {
+    const ctx = dim.createContext()
+    dim.toVenus(live, ctx, cfg)
+    expect(dim.fromInput(30, ctx, cfg)).toEqual({ 1: true, 2: 300 })
+    expect(dim.fromInput(0, ctx, cfg)).toEqual({ 1: false })
+    expect(dim.fromInput('toggle', ctx, cfg)).toEqual({ 1: true })
+    expect(dim.fromInput({ on: false }, ctx, cfg)).toEqual({ 1: false })
+    expect(dim.fromInput({ brightness: 80 }, ctx, cfg)).toEqual({ 1: true, 2: 800 })
+    expect(() => dim.fromInput({ nope: 1 }, ctx, cfg)).toThrow()
+    expect(dim.fromCommon({ on: true, brightness: 40 }, ctx, cfg)).toEqual({ 1: true, 2: 400 })
+    expect(dim.fromCommon({ on: true }, ctx, cfg, 'rgb')).toEqual({})
+    expect(dim.commonState(ctx, cfg)).toEqual({ on: true, brightness: 40 })
+    expect(dim.commonState(ctx, cfg, 'white')).toBeNull()
+    expect(dim.statusText(dim.normalised(ctx, cfg))).toBe('On 40%')
+  })
+})
+
+describe('thermostat', () => {
+  const th = require('../lib/profiles/thermostat')
+  const cfg = { name: 'Cabin heater', group: 'Heating' }
+
+  test('detected only with a thermostat / heater category', () => {
+    expect(detectProfile('wk', { 1: true, 2: 42, 3: 39, 4: '1' }).profile.id).toBe('thermostat')
+    expect(detectProfile('qn', ['1', '2', '3', '4', '5']).profile.id).toBe('thermostat')
+    expect(th.detect('', ['1', '2', '3'], { 1: true, 2: 21, 3: 19 })).toBe(0)
+    expect(th.detect('wk', ['1', '2', '3'], { 1: 'on' })).toBe(0) // DP 1 isn't power (e.g. BHP-6000's display)
+    expect(th.detect('wk', ['1', '2'], {})).toBe(0)
+  })
+
+  test('the temperature unit is guessed from the values', () => {
+    expect(th.guessScale(21, 19)).toBe(1) // Arlec
+    expect(th.guessScale(42, 39)).toBe(2) // Beca BHT-002
+    expect(th.guessScale(210, 195)).toBe(10)
+    expect(th.guessScale(undefined, undefined)).toBeNull()
+    expect(th.configFromDps({ 1: true, 2: 42, 3: 39 })).toEqual({ tempScale: '2' })
+    expect(th.configFromDps({ 1: true })).toEqual({})
+  })
+
+  test('outputs: power toggle and a setpoint with the measured temperature', () => {
+    const out = th.outputs({ ...cfg, setpointMin: 10, setpointMax: 30, tempScale: '2' })
+    expect(out.map(o => [o.key, o.type, o.customName])).toEqual([['output_1', 1, 'Cabin heater'], ['output_2', 3, 'Cabin heater setpoint']])
+    expect(out[1]).toMatchObject({ min: 10, max: 30, step: 0.5, measurement: true })
+    expect(th.outputs({ ...cfg, tempScale: '1' })[1]).toMatchObject({ min: 5, max: 35, step: 1 })
+  })
+
+  test('½ °C device: values are halved for Venus and doubled for the device', () => {
+    const c = { ...cfg, tempScale: '2' }
+    const ctx = th.createContext()
+    expect(th.commandReady(ctx)).toBe(false)
+    expect(th.toVenus({ 1: true, 2: 43, 3: 39 }, ctx, c)).toEqual({
+      output_1: { State: 1 },
+      output_2: { State: 1, Dimming: 21.5, Measurement: 19.5 }
+    })
+    expect(th.commandReady(ctx)).toBe(true)
+    expect(th.toTuya('output_2', { Dimming: 22.5 }, ctx, c)).toEqual({ 2: 45 })
+    expect(th.toTuya('output_1', { State: 0 }, ctx, c)).toEqual({ 1: false })
+    expect(th.toTuya('output_2', { Dimming: 99 }, ctx, c)).toEqual({ 2: 70 }) // clamped to 35 °C
+    expect(th.normalised(ctx, c)).toEqual({ on: false, setpoint: 35, temperature: 19.5 })
+    expect(th.statusText(th.normalised(ctx, c))).toBe('Off · 19.5°C · set 35°C')
+  })
+
+  test('auto: guesses from the first report and keeps it', () => {
+    const c = { ...cfg, tempScale: 'auto' }
+    const ctx = th.createContext()
+    th.toVenus({ 1: true, 2: 200, 3: 185 }, ctx, c)
+    expect(ctx.scale).toBe(10)
+    expect(th.toVenus({ 3: 30 }, ctx, c).output_2.Measurement).toBe(3)
+    expect(th.fromInput(21, ctx, c)).toEqual({ 2: 210 })
+  })
+
+  test('node input and master', () => {
+    const c = { ...cfg, tempScale: '1' }
+    const ctx = th.createContext()
+    th.toVenus({ 1: false, 2: 20, 3: 18 }, ctx, c)
+    expect(th.fromInput(true, ctx, c)).toEqual({ 1: true })
+    expect(th.fromInput('toggle', ctx, c)).toEqual({ 1: false })
+    expect(th.fromInput(22.4, ctx, c)).toEqual({ 2: 22 })
+    expect(th.fromInput({ on: true, setpoint: 18 }, ctx, c)).toEqual({ 1: true, 2: 18 })
+    expect(() => th.fromInput({}, ctx, c)).toThrow()
+    expect(th.fromCommon({ on: false, brightness: 50 }, ctx, c)).toEqual({ 1: false })
+    expect(th.fromCommon({ on: true }, ctx, c, 'rgb')).toEqual({})
+    expect(th.commonState(ctx, c)).toEqual({ on: false })
+  })
+})

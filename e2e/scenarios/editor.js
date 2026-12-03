@@ -21,7 +21,7 @@ function loadPuppeteer () {
 module.exports = async function (h, check) {
   const puppeteer = loadPuppeteer()
   const lights = await t.startLights()
-  const { table, helm, salon, outlet } = lights
+  const { table, helm, salon, outlet, thermo } = lights
   // Above Helm saved with the wrong, detected type (as the cloud's DP list would give it);
   // Salon with a type chosen by hand
   await h.deploy([
@@ -30,6 +30,8 @@ module.exports = async function (h, check) {
     t.switchNode('lTable', table),
     // saved with the wrong profile and no DP list: Test has to find the plug and keep its DPs
     t.switchNode('lOutlet', outlet, { profile: 'standard-light', dpIds: '', outputs: 1, wires: [[]] }),
+    // a half-degree thermostat saved as a plug: Test has to find the thermostat and its unit
+    t.switchNode('lThermo', thermo, { profile: 'switch-plug', dpIds: '', outputs: 1, tempScale: 'auto', y: 200, wires: [[]] }),
     t.masterNode('m1', 'Cabin', [
       { node: 'lTable', part: 'both' },
       t.accountRow(helm, { profile: 'standard-light', dpIds: ['20', '21', '22', '23', '24'] }),
@@ -178,13 +180,37 @@ module.exports = async function (h, check) {
       result: $('#victron-tuya-test-result').text(),
       profile: $('#node-input-profile').val(),
       dpIds: $('#node-input-dpIds').val(),
-      dpRowVisible: $('#node-input-dpIds').is(':visible')
+      dpRowVisible: $('#node-input-dpIds').is(':visible'),
+      pollVisible: $('#node-input-pollSeconds').is(':visible'),
+      kelvinHidden: !$('#node-input-kelvinMin').is(':visible')
     }))
     check('switch node: Test detects the smart plug', plugTest.profile === 'switch-plug', plugTest)
     check('switch node: the plug keeps its DP list (and shows it)', plugTest.dpRowVisible && plugTest.dpIds.split(',').includes('38') && plugTest.dpIds.split(',').includes('1'), plugTest)
+    check('switch node: a plug shows the readings interval, not the white range', plugTest.pollVisible && plugTest.kelvinHidden, plugTest)
     await closeTray()
     saved = await p.evaluate(() => ({ outputs: RED.nodes.node('lOutlet').outputs, profile: RED.nodes.node('lOutlet').profile, dpIds: RED.nodes.node('lOutlet').dpIds }))
     check('switch node: the plug saves one output and its DPs', saved.outputs === 1 && saved.profile === 'switch-plug' && saved.dpIds.includes('38'), saved)
+
+    // 4c. Tuya Switch node for a thermostat saved as a plug
+    await p.evaluate(() => RED.editor.edit(RED.nodes.node('lThermo')))
+    await p.waitForSelector('#victron-tuya-test', { timeout: 15000 })
+    await sleep(800)
+    await click('#victron-tuya-test')
+    await p.waitForFunction(() => /OK, protocol|Could not/.test($('#victron-tuya-test-result').text()), { timeout: 20000 })
+    const thermoTest = await p.evaluate(() => ({
+      result: $('#victron-tuya-test-result').text(),
+      profile: $('#node-input-profile').val(),
+      tempScale: $('#node-input-tempScale').val(),
+      unitVisible: $('#node-input-tempScale').is(':visible'),
+      rangeVisible: $('#node-input-setpointMin').is(':visible'),
+      pollHidden: !$('#node-input-pollSeconds').is(':visible')
+    }))
+    check('switch node: Test detects the thermostat (category wk)', thermoTest.profile === 'thermostat', thermoTest)
+    check('switch node: Test fills in the half-degree unit and says so', thermoTest.tempScale === '2' && /Temperature unit: Half/.test(thermoTest.result), thermoTest)
+    check('switch node: thermostat settings shown, plug readings hidden', thermoTest.unitVisible && thermoTest.rangeVisible && thermoTest.pollHidden, thermoTest)
+    await closeTray()
+    saved = await p.evaluate(() => { const n = RED.nodes.node('lThermo'); return { profile: n.profile, tempScale: n.tempScale, setpointMin: n.setpointMin, outputs: n.outputs } })
+    check('switch node: the thermostat saves its profile and unit', saved.profile === 'thermostat' && saved.tempScale === '2' && saved.outputs === 1, saved)
 
     // 5. account: QR flow (canned cloud replies)
     await p.evaluate(() => RED.editor.editConfig('', 'victron-tuya-account', 'acct1'))

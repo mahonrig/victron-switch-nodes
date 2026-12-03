@@ -160,6 +160,11 @@
         kelvinMax: { value: 6500, validate: RED.validators.number() },
         rgbTopic: { value: 'rgb' },
         whiteTopic: { value: 'white' },
+        pollSeconds: { value: 15, validate: RED.validators.number(true) },
+        tempScale: { value: 'auto' },
+        setpointMin: { value: 5, validate: RED.validators.number(true) },
+        setpointMax: { value: 35, validate: RED.validators.number(true) },
+        setpointStep: { value: '', validate: RED.validators.number(true) },
         outputs: { value: 1 }
       },
       credentials: {
@@ -185,8 +190,11 @@
         const PLACEHOLDERS = {
           'dual-rgb-white-51': ["Default: '<name> RGB'", "Default: '<name> white'"],
           'standard-light': ["Default: '<name> colour' (or '<name>' if white only)", "Default: '<name> white'"],
-          'switch-plug': ["Default: '<name>' (power strips: '<name> 1')", "Default: '<name> 2' (power strips)"]
+          'switch-plug': ["Default: '<name>' (power strips: '<name> 1')", "Default: '<name> 2' (power strips)"],
+          dimmer: ["Default: '<name>'", ''],
+          thermostat: ["Default: '<name>' (on/off)", "Default: '<name> setpoint'"]
         }
+        const LIGHTS = ['dual-rgb-white-51', 'standard-light']
         function profileChanged () {
           const id = $('#node-input-profile').val()
           const p = profiles.find(function (x) { return x.id === id })
@@ -195,6 +203,10 @@
           const usesDpIds = !!(p && p.usesDpIds)
           $('.victron-tuya-dpids-row').toggle(usesDpIds)
           $('.victron-tuya-topics-row').toggle(id === 'dual-rgb-white-51')
+          $('.victron-tuya-kelvin-row').toggle(LIGHTS.includes(id))
+          $('.victron-tuya-output2-row').toggle(id !== 'dimmer')
+          $('.victron-tuya-poll-row').toggle(!!(p && p.polls))
+          $('.victron-tuya-thermostat-row').toggle(id === 'thermostat')
           if (p && !usesDpIds) $('#node-input-dpIds').val(p.signatureDps.join(','))
           else if (p && !$('#node-input-dpIds').val().trim()) $('#node-input-dpIds').val(p.signatureDps.join(','))
           const ph = PLACEHOLDERS[id] || ['', '']
@@ -212,6 +224,8 @@
         function applySuggestion (r) {
           $('#node-input-dpIds').val(r.dpIds.join(','))
           if (r.profile) $('#node-input-profile').val(r.profile)
+          // settings the profile read from the device's values (thermostats: the temperature unit)
+          Object.entries(r.suggestedConfig || {}).forEach(function ([k, v]) { $('#node-input-' + k).val(v) })
           profileChanged()
         }
 
@@ -308,7 +322,8 @@
             $r.text(`OK, protocol ${r.version}${r.fromRunningNode ? ' (from the deployed node)' : ''}. ` +
               `Data points from the device: ${JSON.stringify(r.dps)}` +
               (fromCloud.length ? `; also defined for this product: ${fromCloud.join(', ')}` : '') + '. ' +
-              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile: press Test again, or pick one.'))
+              (r.profile ? `Profile: ${$('#node-input-profile option:selected').text()}.` : 'No matching profile: press Test again, or pick one.') +
+              (r.suggestedConfig && r.suggestedConfig.tempScale ? ` Temperature unit: ${$('#node-input-tempScale option:selected').text()}.` : ''))
           }).fail(function (xhr) { $r.text(errText(xhr)) })
         })
 
@@ -337,11 +352,11 @@
   </div>
   <div class="form-row victron-tuya-manual-row">
     <label></label>
-    <span style="display: inline-block; width: 70%; font-size: 0.85em; opacity: 0.8">Add a Smart Life account to pick lights
+    <span style="display: inline-block; width: 70%; font-size: 0.85em; opacity: 0.8">Add a Smart Life account to pick devices
       without entering keys (one QR scan for all of them), or enter the device ID and local key below.</span>
   </div>
   <div class="form-row victron-tuya-account-row">
-    <label for="victron-tuya-device-pick"><i class="fa fa-lightbulb-o"></i> Light</label>
+    <label for="victron-tuya-device-pick"><i class="fa fa-lightbulb-o"></i> Device</label>
     <select id="victron-tuya-device-pick" style="width: 70%"></select>
   </div>
   <div class="form-row">
@@ -389,14 +404,34 @@
     <label for="node-input-output1Name"><i class="fa fa-tag"></i> Output 1</label>
     <input type="text" id="node-input-output1Name" placeholder="Default: '<name> RGB' / '<name> colour'">
   </div>
-  <div class="form-row">
+  <div class="form-row victron-tuya-output2-row">
     <label for="node-input-output2Name"><i class="fa fa-tag"></i> Output 2</label>
     <input type="text" id="node-input-output2Name" placeholder="Default: '<name> white'">
   </div>
-  <div class="form-row">
+  <div class="form-row victron-tuya-kelvin-row">
     <label for="node-input-kelvinMin"><i class="fa fa-thermometer-half"></i> White range</label>
     <input type="text" id="node-input-kelvinMin" style="width: 70px"> –
     <input type="text" id="node-input-kelvinMax" style="width: 70px"> K
+  </div>
+  <div class="form-row victron-tuya-poll-row">
+    <label for="node-input-pollSeconds"><i class="fa fa-bolt"></i> Readings</label>
+    every <input type="text" id="node-input-pollSeconds" style="width: 60px"> s
+    <span style="font-size: 0.85em; opacity: 0.8">energy-monitoring plugs: ask for power, voltage etc. (0 = only when the plug reports)</span>
+  </div>
+  <div class="form-row victron-tuya-thermostat-row">
+    <label for="node-input-tempScale"><i class="fa fa-thermometer-half"></i> Device unit</label>
+    <select id="node-input-tempScale" style="width: 70%">
+      <option value="auto">Detect from the readings</option>
+      <option value="1">Whole °C (21 °C is 21)</option>
+      <option value="2">Half °C (21 °C is 42)</option>
+      <option value="10">Tenth °C (21 °C is 210)</option>
+    </select>
+  </div>
+  <div class="form-row victron-tuya-thermostat-row">
+    <label for="node-input-setpointMin"><i class="fa fa-arrows-h"></i> Setpoint</label>
+    <input type="text" id="node-input-setpointMin" style="width: 60px"> –
+    <input type="text" id="node-input-setpointMax" style="width: 60px"> °C, step
+    <input type="text" id="node-input-setpointStep" style="width: 50px" placeholder="auto">
   </div>
   <div class="form-row victron-tuya-topics-row">
     <label for="node-input-rgbTopic"><i class="fa fa-random"></i> Topics</label>
@@ -506,6 +541,22 @@
       <code>"toggle"</code> or <code>{ on }</code> for all sockets, <code>{ socket: 2, on: true }</code> for one. Settings such as the
       power-on behaviour (DP 38: <code>"off"</code>, <code>"on"</code>, <code>"memory"</code>) can be sent raw:
       <code>{ dps: { "38": "memory" } }</code>.</dd>
+    <dt>Smart plug: energy monitoring</dt>
+    <dd>Plugs that measure power (DPs 17-20, or 4-6 / 6-9 on older models) also send <code>power</code> (W),
+      <code>voltage</code> (V), <code>current</code> (A) and <code>energy</code> (kWh, as the plug reports it) on the
+      output, and show the power in the node status. They rarely report on their own, so the node asks every
+      <i>Readings</i> seconds. The GX shows the on/off switch only.</dd>
+    <dt>Dimmer (DP 1 + 2)</dt>
+    <dd>Wall and inline dimmers: one dimmable switch. Input <code>true</code>/<code>false</code>/<code>"toggle"</code>,
+      a brightness <code>0</code>-<code>100</code> (<code>0</code> = off) or <code>{ on, brightness }</code>.
+      Output <code>{ on, brightness }</code>.</dd>
+    <dt>Thermostat / heater (DP 1-3)</dt>
+    <dd>Thermostats and heaters with power on DP 1, the setpoint on DP 2 and the room temperature on DP 3. Output 1
+      is an on/off switch, output 2 a temperature setpoint that also shows the room temperature. Models store
+      temperatures in whole, half or tenth degrees: Test picks the <i>Device unit</i> from the readings; check it
+      shows the setpoint you expect. Celsius only. Input <code>true</code>/<code>false</code>/<code>"toggle"</code>,
+      a setpoint in °C, or <code>{ on, setpoint }</code>. Output <code>{ on, setpoint, temperature }</code>.
+      Modes and presets (DP 4 and up) vary by model: send them raw with <code>{ dps: { "4": "..." } }</code>.</dd>
     <dt>Standard Tuya light (DP 20-24)</dt>
     <dd>Most bulbs and strips. A colour output (if the light has colour) and a white output (colour temperature,
       dimmer or switch, depending on the light). The light is in one mode at a time.</dd>
@@ -515,10 +566,12 @@
   <dl class="message-properties">
     <dt>payload <span class="property-type">boolean | string | object</span></dt>
     <dd>
-      <code>true</code>/<code>false</code>/<code>1</code>/<code>0</code>/<code>"toggle"</code>, or per profile:
+      <code>true</code>/<code>false</code>/<code>"toggle"</code> (and <code>1</code>/<code>0</code>, except for dimmers and thermostats, where a number is a brightness / setpoint), or per profile:
       <ul>
         <li>RGB + white: <code>{ rgb: { on, hue, saturation, brightness, color }, white: { on, brightness, kelvin } }</code></li>
         <li>Standard: <code>{ on, brightness, kelvin, color: "#rrggbb", mode: "white"|"colour" }</code></li>
+        <li>Dimmer: a brightness <code>0</code>-<code>100</code> or <code>{ on, brightness }</code></li>
+        <li>Thermostat: a setpoint in °C or <code>{ on, setpoint }</code></li>
         <li>Any profile: <code>{ dps: { "20": true } }</code> sends raw data points</li>
       </ul>
     </dd>
@@ -535,7 +588,7 @@
 
   <h3>Outputs</h3>
   <dl class="message-properties">
-    <dt>payload <span class="property-type">object</span></dt><dd>The light's state, as above (per part for RGB + white lights).</dd>
+    <dt>payload <span class="property-type">object</span></dt><dd>The device's state, as above (per part for RGB + white lights).</dd>
     <dt>light <span class="property-type">string</span></dt><dd>The node's name (RGB + white outputs).</dd>
     <dt>dps <span class="property-type">object</span></dt><dd>Raw Tuya data points.</dd>
     <dt>source <span class="property-type">string</span></dt><dd><code>"device"</code> (app, remote, wall switch), <code>"venus"</code> or <code>"input"</code>.</dd>

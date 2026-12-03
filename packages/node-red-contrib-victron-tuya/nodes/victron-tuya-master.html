@@ -152,7 +152,7 @@
               }
             }
             /**
-             * Ask the light itself (like the Tuya Switch node's Test): the cloud's data point list can
+             * Ask the device itself (like the Tuya Switch node's Test): the cloud's data point list can
              * miss DPs, e.g. DP 51 of the RGB + white lights. Reuses a running connection if there is one.
              */
             function probe () {
@@ -161,7 +161,7 @@
               if (s.kind !== 'account' || !ip) return
               const acctNode = RED.nodes.node(s.accountId)
               const pending = acctNode && acctNode.credentials && acctNode.credentials.keys
-              row.data('detected', 'Checking the light…')
+              row.data('detected', 'Checking the device…')
               row.data('retry', false)
               refresh()
               post('victron-tuya/probe', {
@@ -178,11 +178,11 @@
                 row.data('dpIds', r.dpIds || row.data('dpIds'))
                 row.data('detected', r.profile
                   ? 'Detected: ' + (r.profileLabel || r.profile) + ' (protocol ' + r.version + ').'
-                  : "Couldn't detect the type (the light reported DPs " + ((r.liveDpIds || []).join(', ') || 'none') + '). Retry, or choose a type.')
+                  : "Couldn't detect the type (the device reported DPs " + ((r.liveDpIds || []).join(', ') || 'none') + '). Retry, or choose a type.')
                 row.data('retry', !r.profile)
                 refresh()
               }).fail(function (xhr) {
-                row.data('detected', 'Could not reach the light: ' + ((xhr.responseJSON && xhr.responseJSON.error) || 'request failed'))
+                row.data('detected', 'Could not reach the device: ' + ((xhr.responseJSON && xhr.responseJSON.error) || 'request failed'))
                 row.data('retry', true)
                 refresh()
               })
@@ -246,7 +246,7 @@
             }
             $part.val(data.part || 'both')
             refresh()
-            // saved rows are checked against the light again, so a wrong detected type gets fixed
+            // saved rows are checked against the device again, so a wrong detected type gets fixed
             if (data.account && data.ip && !data.profileManual) probe()
           }
         })

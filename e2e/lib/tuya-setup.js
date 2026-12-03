@@ -5,6 +5,10 @@
  *   Above Helm   RGB + white light from the account; leaves DP 51 out of its query reply
  *   Salon        standard light from the account
  *   Shore outlet smart plug with the DPs of the real outlet (1, 9, 38, 40, 43; 41/42 in the cloud list)
+ * and devices built from make-all/tuya-local's published layouts (no real one tested yet):
+ *   Heater plug  energy-monitoring plug, v2 layout (DPs 17-20), 1503.7 W
+ *   Saloon dim   wall dimmer (category tgq), DP 2 brightness 10-1000
+ *   Cabin heat   thermostat (category wk) in half degrees, like the Beca BHT-002: 21 °C is 42
  */
 const path = require('path')
 const { REPO } = require('./harness')
@@ -17,7 +21,10 @@ const LIGHTS = {
   table: { id: 'devTABLExxxxxxxxxxxxxx', name: 'Above Table', key: 'aaaaaaaaaaaaaaaa', category: 'xdd', dpIds: ['20', '51'], dps: { 20: true, 51: dual.encode51({ mode: 7, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 1000 }) } },
   helm: { id: 'devHELMxxxxxxxxxxxxxxx', name: 'Above Helm', key: 'bbbbbbbbbbbbbbbb', category: 'xdd', dpIds: ['20', '51'], dps: { 20: false, 51: dual.encode51({ mode: 4, hue: 30, sat: 800, rgbBri: 700, whiteBri: 50, temp: 0 }) }, queryOmits: ['51'] },
   salon: { id: 'devSALONxxxxxxxxxxxxxx', name: 'Salon', key: 'cccccccccccccccc', category: 'dj', dpIds: ['20', '21', '22', '23', '24'], dps: { 20: true, 21: 'colour', 22: 500, 23: 0, 24: '00f003e801f4' } },
-  outlet: { id: 'devOUTLETxxxxxxxxxxxxx', name: 'Shore outlet', key: 'dddddddddddddddd', category: 'cz', dpIds: ['1', '9', '38', '40', '41', '42', '43'], dps: { 1: false, 9: 0, 38: 'on', 40: false, 43: '' } }
+  outlet: { id: 'devOUTLETxxxxxxxxxxxxx', name: 'Shore outlet', key: 'dddddddddddddddd', category: 'cz', dpIds: ['1', '9', '38', '40', '41', '42', '43'], dps: { 1: false, 9: 0, 38: 'on', 40: false, 43: '' } },
+  heatplug: { id: 'devHEATPLUGxxxxxxxxxxx', name: 'Heater plug', key: 'eeeeeeeeeeeeeeee', category: 'cz', dpIds: ['1', '9', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26'], dps: { 1: true, 9: 0, 17: 5, 18: 6312, 19: 15037, 20: 1203, 26: 0 } },
+  dimmer: { id: 'devDIMMERxxxxxxxxxxxxx', name: 'Saloon dim', key: 'ffffffffffffffff', category: 'tgq', dpIds: ['1', '2', '3', '4', '5', '6'], dps: { 1: true, 2: 500, 3: 10, 4: 'led', 5: 1000, 6: 0 } },
+  thermo: { id: 'devTHERMOxxxxxxxxxxxxx', name: 'Cabin heat', key: 'gggggggggggggggg', category: 'wk', dpIds: ['1', '2', '3', '4', '6'], dps: { 1: false, 2: 42, 3: 39, 4: '1', 6: false } }
 }
 
 async function startLights () {

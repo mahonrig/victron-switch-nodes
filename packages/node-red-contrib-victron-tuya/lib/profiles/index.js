@@ -5,7 +5,9 @@
 const profiles = [
   require('./dual-rgb-white-51'),
   require('./standard-light'),
-  require('./switch-plug')
+  require('./switch-plug'),
+  require('./dimmer'),
+  require('./thermostat')
 ]
 
 function getProfile (id) {
@@ -14,7 +16,8 @@ function getProfile (id) {
 
 /**
  * Best profile for a device.
- * @param {string} category Tuya category, e.g. 'xdd', 'dj' (optional)
+ * @param {string} category Tuya category, e.g. 'xdd', 'dj', 'cz', 'tgq', 'wk' (optional; the dimmer and
+ *   thermostat profiles rely on it)
  * @param {object|string[]} dps live DP values ({ '20': true, ... }) or a list of DP ids
  * @returns {{ profile, score }|null}
  */
@@ -30,7 +33,7 @@ function detectProfile (category, dps) {
 }
 
 function listProfiles () {
-  return profiles.map(p => ({ id: p.id, label: p.label, signatureDps: p.signatureDps, usesDpIds: !!p.usesDpIds }))
+  return profiles.map(p => ({ id: p.id, label: p.label, signatureDps: p.signatureDps, usesDpIds: !!p.usesDpIds, polls: typeof p.pollDps === 'function', settings: p.settings || [] }))
 }
 
 /** Union of every profile's signature DPs: what to ask a light for when identifying it. */

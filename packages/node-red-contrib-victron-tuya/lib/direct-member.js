@@ -89,7 +89,8 @@ class DirectMember extends EventEmitter {
       client: this.client,
       profile,
       config: { name: this.name, dpIds: e.dpIds || [] },
-      settleMs: this.deps.settleMs ?? 750
+      settleMs: this.deps.settleMs ?? 750,
+      pollMs: 0 // a master only needs on/off, not energy readings
     })
     bridge.on('state', () => this.emit('change'))
     bridge.on('online', () => this.emit('change'))

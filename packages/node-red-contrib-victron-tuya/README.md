@@ -12,20 +12,37 @@ device** (Venus OS) and keeps the two in sync both ways. One node per light, not
   pushes its state, so the node doesn't poll.
 - If the light is unreachable, the GX shows an *output fault*. It reconnects by itself.
 
-## Supported lights
+## Supported devices
 
-Each light type is handled by a **profile**:
+Each device type is handled by a **profile**:
 
-| Profile | Lights | On the GX |
+| Profile | Devices | On the GX |
 |---|---|---|
 | RGB + white light (DP 20 + 51) | Ceiling or table lights with a separate RGB part and white part (category `xdd`) | RGB colour wheel + white colour-temperature wheel; both can be on at once |
 | Standard Tuya light (DP 20–24) | Most bulbs, strips and downlights | Colour wheel (if the light has colour) + white output (colour temperature, dimmer or switch, depending on the light) |
 | Smart plug / power strip (DP 1–6) | Wi-Fi outlets, power strips and relay switches (categories `cz`, `pc`, `kg`) | One on/off switch per socket |
+| Smart plug with energy monitoring ¹ | Plugs that measure power: DPs 17–20 (most), 4–6 or 6–9 (older models) | One on/off switch per socket; power, voltage, current and energy on the node output and status |
+| Dimmer (DP 1 + 2) ¹ | Wall and inline dimmers (categories `tgq`, `tgkg`) | One dimmable switch |
+| Thermostat / heater (DP 1–3) ¹ | Thermostats, panel heaters, water heaters with power on DP 1, setpoint on DP 2 and room temperature on DP 3 (categories `wk`, `qn`, `rs`) | An on/off switch + a temperature setpoint showing the room temperature |
+
+¹ Built from the published data point layouts of these devices
+([make-all/tuya-local](https://github.com/make-all/tuya-local)), **not yet tested on real hardware**. If one
+doesn't behave, send the line the editor's **Test** button shows.
+
+- **Energy monitoring:** these plugs rarely report readings on their own, so the node asks for them every
+  *Readings* seconds (default 15; 0 = only what the plug reports). `energy` is the plug's `add_ele` value in kWh;
+  on many plugs it is the energy since the previous report rather than a running total.
+- **Dimmers and thermostats** are recognised by their Tuya category, which comes with devices picked from a Smart
+  Life account. Devices entered by hand: pick the profile yourself.
+- **Thermostats** store temperatures in whole, half or tenth degrees depending on the model (21 °C can be 21, 42 or
+  210). Test picks the *Device unit* from the readings; check the GX shows the setpoint you expect. Celsius only.
+  Modes and presets (DP 4 and up) vary by model: send them raw with `{ dps: { "4": "..." } }`. Not supported:
+  heaters whose DP 1 is something other than power (e.g. Beca BHP-6000) and models with a different layout.
 
 The editor's **Test** button reads the light's data points and picks the profile. Some lights leave data points out
 of their status reply (the RGB + white lights often omit DP 51). The node then asks for them explicitly, and with
 the QR login it also uses the product's data point list from Tuya. Other device types
-(plugs, fans, …) can be added as new profiles. See `lib/profiles/`.
+(fans, covers, …) can be added as new profiles. See `lib/profiles/`.
 
 ## Setup
 
@@ -71,6 +88,8 @@ The editor's **Test** button reuses the deployed node's connection.
 | `{ rgb: {on, hue, saturation, brightness, color}, white: {on, brightness, kelvin} }` | RGB + white profile |
 | `{ on, brightness, kelvin, color: "#rrggbb", mode: "white" \| "colour" }` | standard profile |
 | `{ on }` or `{ socket: 2, on: true }` | smart plug / power strip (all sockets, or one) |
+| a number `0`–`100`, or `{ on, brightness }` | dimmer: brightness in % (`0` = off) |
+| a number in °C, or `{ on, setpoint }` | thermostat: setpoint |
 | `{ dps: { "20": true } }` | send raw Tuya data points, e.g. a plug's power-on behaviour: `{ dps: { "38": "memory" } }` |
 
 ### RGB + white lights: one part at a time
@@ -100,7 +119,9 @@ After upgrading from 0.1.2 or earlier, open the node and click **Done** to get t
 keeps one combined output. Other profiles have one output:
 
 ```js
-msg.payload = { ... }        // the light's state, in the same shape as the input
+msg.payload = { ... }        // the device's state, in the same shape as the input
+                             // energy plugs add power (W), voltage (V), current (A), energy (kWh);
+                             // dimmers: { on, brightness }; thermostats: { on, setpoint, temperature }
 msg.dps     = { '20': true, '51': '...' }   // raw data points
 msg.source  = 'device' | 'venus' | 'input'
 ```

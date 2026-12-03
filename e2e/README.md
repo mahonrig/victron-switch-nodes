@@ -8,6 +8,7 @@ root), which use an in-memory D-Bus.
 |---|---|
 | `wled` | WLED Switch against a fake WLED: the GX device and its presets, both sync directions, the preset kept after off/on |
 | `tuya` | An RGB + white Tuya Master Switch over a light behind a Tuya Switch node plus two lights from the account, and a second master sharing one of them: one connection per light, part-by-part control, no status churn, no keys in the log |
+| `tuya-devices` | An energy-monitoring plug, a dimmer and a half-degree thermostat (fakes built from published layouts): GX switch types, control both ways, setpoint scaling, the plug's polled readings on the node output |
 | `editor` | The **Node-RED editor** in headless Chrome: master rows (detection, hand-picked types, parts, layouts, saving), the Tuya Switch node's account picker and Test, and the account's QR flow (Tuya's replies are faked in the browser, so no real login happens) |
 
 Every scenario also checks that the GX reads a complete device the moment its D-Bus service appears.
@@ -37,7 +38,7 @@ during `npm install`.
 
 ```
 npm run all                 # every scenario
-npm run tuya                # or one: wled | tuya | editor
+npm run tuya                # or one: wled | tuya | tuya-devices | editor
 node run.js tuya --verbose  # also print the D-Bus / Node-RED logs
 ```
 
