@@ -7,7 +7,7 @@ Users install only the device packages they need.
 |---|---|
 | [`victron-virtual-switch-core`](packages/victron-virtual-switch-core) | Shared library: Venus D-Bus switch device, persistence, cleanup |
 | [`node-red-contrib-victron-wled`](packages/node-red-contrib-victron-wled) | WLED controller → switch with an RGB(W) light and a preset dropdown |
-| [`node-red-contrib-victron-tuya`](packages/node-red-contrib-victron-tuya) | *Tuya Switch*: Tuya Wi-Fi lights → switch, local control only, optional one-time QR key fetch. *Tuya Master Switch*: one GX switch for several of them |
+| [`node-red-contrib-victron-tuya`](packages/node-red-contrib-victron-tuya) | *Tuya Switch*: Tuya Wi-Fi lights, smart plugs and power strips → switches, local control only, optional one-time QR key fetch. *Tuya Master Switch*: one GX switch for several of them |
 
 ## Development
 

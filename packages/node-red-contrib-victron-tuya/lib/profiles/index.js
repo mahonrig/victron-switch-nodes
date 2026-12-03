@@ -4,7 +4,8 @@
  */
 const profiles = [
   require('./dual-rgb-white-51'),
-  require('./standard-light')
+  require('./standard-light'),
+  require('./switch-plug')
 ]
 
 function getProfile (id) {
@@ -29,7 +30,7 @@ function detectProfile (category, dps) {
 }
 
 function listProfiles () {
-  return profiles.map(p => ({ id: p.id, label: p.label, signatureDps: p.signatureDps }))
+  return profiles.map(p => ({ id: p.id, label: p.label, signatureDps: p.signatureDps, usesDpIds: !!p.usesDpIds }))
 }
 
 /** Union of every profile's signature DPs: what to ask a light for when identifying it. */

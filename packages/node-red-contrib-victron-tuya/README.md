@@ -20,6 +20,7 @@ Each light type is handled by a **profile**:
 |---|---|---|
 | RGB + white light (DP 20 + 51) | Ceiling or table lights with a separate RGB part and white part (category `xdd`) | RGB colour wheel + white colour-temperature wheel; both can be on at once |
 | Standard Tuya light (DP 20–24) | Most bulbs, strips and downlights | Colour wheel (if the light has colour) + white output (colour temperature, dimmer or switch, depending on the light) |
+| Smart plug / power strip (DP 1–6) | Wi-Fi outlets, power strips and relay switches (categories `cz`, `pc`, `kg`) | One on/off switch per socket |
 
 The editor's **Test** button reads the light's data points and picks the profile. Some lights leave data points out
 of their status reply (the RGB + white lights often omit DP 51). The node then asks for them explicitly, and with
@@ -69,7 +70,8 @@ The editor's **Test** button reuses the deployed node's connection.
 | `true` / `false` / `1` / `0` / `"toggle"` | switch the light on or off (restoring the last colour mode) |
 | `{ rgb: {on, hue, saturation, brightness, color}, white: {on, brightness, kelvin} }` | RGB + white profile |
 | `{ on, brightness, kelvin, color: "#rrggbb", mode: "white" \| "colour" }` | standard profile |
-| `{ dps: { "20": true } }` | send raw Tuya data points |
+| `{ on }` or `{ socket: 2, on: true }` | smart plug / power strip (all sockets, or one) |
+| `{ dps: { "20": true } }` | send raw Tuya data points, e.g. a plug's power-on behaviour: `{ dps: { "38": "memory" } }` |
 
 ### RGB + white lights: one part at a time
 

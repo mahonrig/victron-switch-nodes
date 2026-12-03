@@ -181,14 +181,19 @@
         // profiles; the data-point list only matters for the standard profile
         const PLACEHOLDERS = {
           'dual-rgb-white-51': ["Default: '<name> RGB'", "Default: '<name> white'"],
-          'standard-light': ["Default: '<name> colour' (or '<name>' if white only)", "Default: '<name> white'"]
+          'standard-light': ["Default: '<name> colour' (or '<name>' if white only)", "Default: '<name> white'"],
+          'switch-plug': ["Default: '<name>' (power strips: '<name> 1')", "Default: '<name> 2' (power strips)"]
         }
         function profileChanged () {
           const id = $('#node-input-profile').val()
           const p = profiles.find(function (x) { return x.id === id })
-          $('.victron-tuya-dpids-row').toggle(id === 'standard-light')
+          // the device's DP list matters for profiles whose outputs depend on it (standard lights,
+          // plugs / power strips); for the others it is just the profile's own DPs
+          const usesDpIds = !!(p && p.usesDpIds)
+          $('.victron-tuya-dpids-row').toggle(usesDpIds)
           $('.victron-tuya-topics-row').toggle(id === 'dual-rgb-white-51')
-          if (p && id !== 'standard-light') $('#node-input-dpIds').val(p.signatureDps.join(','))
+          if (p && !usesDpIds) $('#node-input-dpIds').val(p.signatureDps.join(','))
+          else if (p && !$('#node-input-dpIds').val().trim()) $('#node-input-dpIds').val(p.signatureDps.join(','))
           const ph = PLACEHOLDERS[id] || ['', '']
           $('#node-input-output1Name').attr('placeholder', ph[0])
           $('#node-input-output2Name').attr('placeholder', ph[1])
@@ -482,6 +487,11 @@
     <dt>RGB + white light (DP 20 + 51)</dt>
     <dd>Lights with a separate RGB part and white part (e.g. ceiling/table lights with an RGB ring). Output 1 is an
       RGB colour wheel, output 2 a white colour-temperature wheel; both can be on at once.</dd>
+    <dt>Smart plug / power strip (DP 1-6)</dt>
+    <dd>Wi-Fi outlets, power strips and relay switches: one on/off switch per socket. Input <code>true</code>/<code>false</code>/
+      <code>"toggle"</code> or <code>{ on }</code> for all sockets, <code>{ socket: 2, on: true }</code> for one. Settings such as the
+      power-on behaviour (DP 38: <code>"off"</code>, <code>"on"</code>, <code>"memory"</code>) can be sent raw:
+      <code>{ dps: { "38": "memory" } }</code>.</dd>
     <dt>Standard Tuya light (DP 20-24)</dt>
     <dd>Most bulbs and strips. A colour output (if the light has colour) and a white output (colour temperature,
       dimmer or switch, depending on the light). The light is in one mode at a time.</dd>

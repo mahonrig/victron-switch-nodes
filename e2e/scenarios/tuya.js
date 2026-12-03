@@ -10,29 +10,45 @@ const t = require('../lib/tuya-setup')
 module.exports = async function (h, check) {
   const lights = await t.startLights()
   try {
-    const { table, helm, salon } = lights
+    const { table, helm, salon, outlet } = lights
     await h.deploy([
       t.tab,
       t.accountNode(),
       t.switchNode('lTable', table),
+      t.switchNode('lOutlet', outlet, { profile: 'switch-plug', outputs: 1, wires: [[]] }),
       t.masterNode('m1', 'Cabin', [
         { node: 'lTable', part: 'both' },
         t.accountRow(helm, { profile: 'dual-rgb-white-51', profileManual: true }),
         t.accountRow(salon, { profile: 'standard-light', profileManual: true })
       ], { layout: 'split', outputs: 2, wires: [['dbgRgb'], ['dbgWhite']] }),
-      t.masterNode('m2', 'Helm white', [t.accountRow(helm, { profile: 'dual-rgb-white-51', profileManual: true, part: 'white' })]),
+      t.masterNode('m2', 'Helm white', [
+        t.accountRow(helm, { profile: 'dual-rgb-white-51', profileManual: true, part: 'white' }),
+        { node: 'lOutlet', part: 'both' }
+      ]),
       t.debugNode('dbgRgb', 'CABIN-RGB'),
       t.debugNode('dbgWhite', 'CABIN-WHITE')
     ])
     const gx = h.gx()
-    await waitFor(async () => (await gx.services()).length === 3, { what: '3 switch services' })
-    await waitFor(() => Object.values(lights).filter(l => l.connections).length === 3, { what: 'the lights to be connected' })
+    const all = [table, helm, salon, outlet]
+    await waitFor(async () => (await gx.services()).length === 4, { what: '4 switch services' })
+    await waitFor(() => all.every(l => l.connections), { what: 'the devices to be connected' })
     await sleep(1500)
 
     check('the GX reads a complete device the moment each service appears',
-      h.appeared.length === 3 && h.appeared.every(a => a.ok && a.items >= 15), h.appeared)
-    check('one connection per light (Above Helm is shared by both masters)',
-      [table, helm, salon].every(l => l.connections === 1 && l.sockets.size === 1), [table, helm, salon].map(l => l.connections))
+      h.appeared.length === 4 && h.appeared.every(a => a.ok && a.items >= 15), h.appeared)
+    check('one connection per device (Above Helm is shared by both masters)',
+      all.every(l => l.connections === 1 && l.sockets.size === 1), all.map(l => l.connections))
+
+    // the smart plug
+    check('outlet: one on/off switch on the GX', (await gx.get('lOutlet', '/SwitchableOutput/output_1/Settings/Type')) === 1 &&
+      (await gx.get('lOutlet', '/SwitchableOutput/output_1/Settings/CustomName')) === 'Shore outlet' &&
+      (await gx.get('lOutlet', '/SwitchableOutput/output_1/State')) === 0)
+    await gx.set('lOutlet', '/SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => outlet.dps['1'] === true, { what: 'the outlet on' })
+    check('outlet: GX on switches it on, other settings untouched', outlet.dps['38'] === 'on' && outlet.dps['40'] === false && outlet.received.every(r => Object.keys(r).join() === '1'), outlet.received)
+    outlet.externalChange({ 1: false })
+    await waitFor(async () => (await gx.get('lOutlet', '/SwitchableOutput/output_1/State')) === 0, { what: 'the GX to follow the outlet' })
+    check('outlet: switched off from the app shows on the GX', true)
     check('Cabin has an RGB and a white switch', (await gx.get('m1', '/SwitchableOutput/output_1/Settings/Type')) === 11 &&
       (await gx.get('m1', '/SwitchableOutput/output_2/Settings/Type')) === 12 &&
       (await gx.get('m1', '/SwitchableOutput/output_2/Settings/CustomName')) === 'Cabin white')
@@ -53,8 +69,11 @@ module.exports = async function (h, check) {
     await waitFor(() => t.mix(helm).whiteBri === 800 && t.mix(helm).temp === 500 && salon.dps['22'] === 800 && salon.dps['23'] === 500, { what: 'the white CCT' })
     check('Cabin white CCT reaches the white parts only', t.mix(helm).rgbBri === 600 && t.mix(table).temp === 500, t.mix(helm))
 
+    await gx.set('m2', '/SwitchableOutput/output_1/State', 'i', 1)
+    await waitFor(() => outlet.dps['1'] === true, { what: 'the outlet on through the master' })
+    check('a master switches the outlet together with a light', t.mix(helm).mode === 7, t.mix(helm))
     await gx.set('m2', '/SwitchableOutput/output_1/State', 'i', 0)
-    await waitFor(() => t.mix(helm).mode === 6, { what: "Above Helm's white part off" })
+    await waitFor(() => t.mix(helm).mode === 6 && outlet.dps['1'] === false, { what: "Above Helm's white part and the outlet off" })
     await sleep(1000)
     check('the second master switches Above Helm\'s white part over the shared connection',
       helm.connections === 1, helm.connections)
@@ -64,7 +83,7 @@ module.exports = async function (h, check) {
     const before = outputs()
     await sleep(5000)
     check('no master messages while nothing changes', outputs() === before, outputs() - before)
-    check('still one connection per light', [table, helm, salon].every(l => l.connections === 1), [table, helm, salon].map(l => l.connections))
+    check('still one connection per device', all.every(l => l.connections === 1), all.map(l => l.connections))
     check('no local key in the Node-RED log', !h.log.some(l => Object.values(t.LIGHTS).some(d => l.includes(d.key))))
   } finally {
     await lights.close()

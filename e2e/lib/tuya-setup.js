@@ -4,6 +4,7 @@
  *   Above Table  RGB + white light, behind a Tuya Switch node
  *   Above Helm   RGB + white light from the account; leaves DP 51 out of its query reply
  *   Salon        standard light from the account
+ *   Shore outlet smart plug with the DPs of the real outlet (1, 9, 38, 40, 43; 41/42 in the cloud list)
  */
 const path = require('path')
 const { REPO } = require('./harness')
@@ -15,7 +16,8 @@ const dual = require(path.join(TUYA, 'lib', 'profiles', 'dual-rgb-white-51'))
 const LIGHTS = {
   table: { id: 'devTABLExxxxxxxxxxxxxx', name: 'Above Table', key: 'aaaaaaaaaaaaaaaa', category: 'xdd', dpIds: ['20', '51'], dps: { 20: true, 51: dual.encode51({ mode: 7, hue: 120, sat: 1000, rgbBri: 500, whiteBri: 300, temp: 1000 }) } },
   helm: { id: 'devHELMxxxxxxxxxxxxxxx', name: 'Above Helm', key: 'bbbbbbbbbbbbbbbb', category: 'xdd', dpIds: ['20', '51'], dps: { 20: false, 51: dual.encode51({ mode: 4, hue: 30, sat: 800, rgbBri: 700, whiteBri: 50, temp: 0 }) }, queryOmits: ['51'] },
-  salon: { id: 'devSALONxxxxxxxxxxxxxx', name: 'Salon', key: 'cccccccccccccccc', category: 'dj', dpIds: ['20', '21', '22', '23', '24'], dps: { 20: true, 21: 'colour', 22: 500, 23: 0, 24: '00f003e801f4' } }
+  salon: { id: 'devSALONxxxxxxxxxxxxxx', name: 'Salon', key: 'cccccccccccccccc', category: 'dj', dpIds: ['20', '21', '22', '23', '24'], dps: { 20: true, 21: 'colour', 22: 500, 23: 0, 24: '00f003e801f4' } },
+  outlet: { id: 'devOUTLETxxxxxxxxxxxxx', name: 'Shore outlet', key: 'dddddddddddddddd', category: 'cz', dpIds: ['1', '9', '38', '40', '41', '42', '43'], dps: { 1: false, 9: 0, 38: 'on', 40: false, 43: '' } }
 }
 
 async function startLights () {

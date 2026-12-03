@@ -204,7 +204,8 @@ describe('detectProfile', () => {
   test('picks the dual light for DP 51 devices and the standard light otherwise', () => {
     expect(detectProfile('xdd', { 20: true, 51: 'AAUAAAPoA+gAMgAA' }).profile.id).toBe('dual-rgb-white-51')
     expect(detectProfile('dj', ['20', '21', '22', '23', '24']).profile.id).toBe('standard-light')
-    expect(detectProfile('cz', ['1', '9'])).toBeNull()
+    expect(detectProfile('cz', ['1', '9']).profile.id).toBe('switch-plug')
+    expect(detectProfile('wsdcg', ['101', '102'])).toBeNull() // e.g. a sensor: no profile yet
     expect(getProfile('standard-light')).toBe(std)
   })
 })
@@ -283,5 +284,63 @@ describe('standard light: RGB / white parts for a split master', () => {
     expect(std.fromCommon({ on: false }, ctx, all, 'rgb')).toEqual({ 20: false })
     expect(std.fromCommon({ on: true }, std.createContext(), whiteOnly, 'rgb')).toEqual({})
     expect(std.fromCommon({ on: true }, std.createContext(), whiteOnly, 'white')).toEqual({ 20: true })
+  })
+})
+
+describe('switch-plug', () => {
+  const plug = require('../lib/profiles/switch-plug')
+  // what the real outlet reported (category cz, protocol 3.5)
+  const live = { 1: true, 9: 0, 38: 'on', 40: false, 43: '' }
+  const single = { ...cfg, name: 'Shore charger', dpIds: ['1', '9', '38', '40', '41', '42', '43'] }
+  const strip = { ...cfg, name: 'Galley strip', dpIds: ['1', '2', '3', '7', '9', '38'] }
+
+  test('detected for the real outlet, and not for lights', () => {
+    expect(detectProfile('cz', live).profile.id).toBe('switch-plug')
+    expect(detectProfile('cz', [...Object.keys(live), '41', '42']).profile.id).toBe('switch-plug')
+    expect(detectProfile('', live).profile.id).toBe('switch-plug')
+    expect(detectProfile('xdd', { 20: true, 51: 'AAUAAAPoA+gAMgAA' }).profile.id).toBe('dual-rgb-white-51')
+    expect(detectProfile('dj', ['20', '21', '22', '23', '24']).profile.id).toBe('standard-light')
+    expect(plug.detect('cz', ['1'], { 1: 'auto' })).toBe(0) // DP 1 isn't an on/off
+  })
+
+  test('one toggle output per socket', () => {
+    expect(plug.outputs(single).map(o => [o.key, o.type, o.customName])).toEqual([['output_1', 1, 'Shore charger']])
+    expect(plug.outputs(strip).map(o => [o.key, o.customName])).toEqual([['output_1', 'Galley strip 1'], ['output_2', 'Galley strip 2'], ['output_3', 'Galley strip 3']])
+    expect(plug.outputs({ name: 'X' }).length).toBe(1) // no DP list: assume DP 1
+  })
+
+  test('device ↔ Venus', () => {
+    const ctx = plug.createContext()
+    expect(plug.toVenus(live, ctx, single)).toEqual({ output_1: { State: 1 } })
+    expect(plug.toVenus({ 1: false }, ctx, single)).toEqual({ output_1: { State: 0 } })
+    expect(plug.toTuya('output_1', { State: 1 }, ctx, single)).toEqual({ 1: true })
+    const sctx = plug.createContext()
+    expect(plug.toVenus({ 1: true, 2: false, 3: true }, sctx, strip)).toEqual({ output_1: { State: 1 }, output_2: { State: 0 }, output_3: { State: 1 } })
+    expect(plug.toTuya('output_2', { State: 1 }, sctx, strip)).toEqual({ 2: true })
+    expect(plug.toTuya('output_9', { State: 1 }, sctx, strip)).toBeNull()
+  })
+
+  test('node input', () => {
+    const ctx = plug.createContext()
+    plug.toVenus({ 1: true, 2: false, 3: false }, ctx, strip)
+    expect(plug.fromInput(false, ctx, strip)).toEqual({ 1: false, 2: false, 3: false })
+    expect(plug.fromInput('toggle', ctx, strip)).toEqual({ 1: true, 2: true, 3: true })
+    expect(plug.fromInput({ socket: 2, on: false }, ctx, strip)).toEqual({ 2: false })
+    expect(plug.fromInput({ on: 0 }, ctx, single)).toEqual({ 1: false })
+    expect(() => plug.fromInput({ socket: 5, on: true }, ctx, strip)).toThrow(/has 3/)
+    expect(() => plug.fromInput('maybe', ctx, strip)).toThrow()
+  })
+
+  test('master switch: on/off only, not part of RGB/white switches', () => {
+    const ctx = plug.createContext()
+    expect(plug.commonState(ctx, strip)).toBeNull() // nothing reported yet
+    plug.toVenus({ 1: false, 2: true, 3: false }, ctx, strip)
+    expect(plug.commonState(ctx, strip)).toEqual({ on: true })
+    expect(plug.commonState(ctx, strip, 'white')).toBeNull()
+    expect(plug.fromCommon({ on: false, brightness: 40 }, ctx, strip)).toEqual({ 1: false, 2: false, 3: false })
+    expect(plug.fromCommon({ brightness: 40 }, ctx, strip)).toEqual({})
+    expect(plug.fromCommon({ on: true }, ctx, strip, 'rgb')).toEqual({})
+    expect(plug.normalised(ctx, strip)).toEqual({ on: false, sockets: [false, false, false] })
+    expect(plug.statusText(plug.normalised(ctx, single))).toBe('Off')
   })
 })

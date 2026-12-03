@@ -114,6 +114,7 @@ module.exports = {
   layout,
 
   signatureDps: [DP.SWITCH, DP.MODE, DP.BRIGHT, DP.TEMP, DP.COLOUR],
+  usesDpIds: true, // which outputs it gets depends on the device's DPs
 
   detect (category, dpIds) {
     const ids = (dpIds || []).map(String)
