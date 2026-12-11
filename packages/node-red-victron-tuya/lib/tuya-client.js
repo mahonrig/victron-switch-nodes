@@ -2,13 +2,23 @@
  * Local-only Tuya client: one persistent TCP connection per device via tuyapi (protocol
  * 3.1-3.5), merged DP state, coalesced writes and automatic reconnect.
  *
- * Events: 'connected' (version), 'disconnected', 'dps' (changed dps, full dps), 'error'
+ * Events: 'session' (version: socket open, waiting for the device's first data), 'connected' (version),
+ * 'disconnected', 'retrying' (reason: an attempt failed before the device sent data),
+ * 'dps' (changed dps, full dps), 'error'
  * The local key is never included in events or log output.
+ *
+ * A connection only counts ('connected') once the device has sent data. With protocol 3.1-3.3
+ * tuyapi reports a connection as soon as the TCP socket opens, before the device has accepted
+ * anything: a 3.5 device then drops it. Counting that as connected reset the backoff and kept the
+ * wrong version, so the client reconnected every second forever (seen after GX reboots, when the
+ * Detect mode had rotated to 3.3 while the light was still unreachable).
  */
 const { EventEmitter } = require('events')
 const debug = require('debug')('victron-tuya:client')
 
 const AUTO_VERSIONS = ['3.5', '3.4', '3.3']
+// Detect mode: once a version has worked, retry it this many times before trying the others
+const KEEP_GOOD_VERSION_ATTEMPTS = 3
 const IP_RE = /^[A-Za-z0-9.-]+$/
 
 /** Fully drop a TuyAPI instance. Its disconnect() is a no-op before the session is up, so
@@ -49,11 +59,13 @@ class TuyaClient extends EventEmitter {
     minBackoffMs = 1000,
     maxBackoffMs = 30000,
     connectTimeoutMs = 8000,
+    stateTimeoutMs = 10000,
     ensureDps = []
   }) {
     super()
     validate({ id, key, ip })
     this.connectTimeoutMs = connectTimeoutMs
+    this.stateTimeoutMs = stateTimeoutMs
     this.ensureDps = (ensureDps || []).map(String)
     this.id = id
     this.ip = ip
@@ -70,6 +82,12 @@ class TuyaClient extends EventEmitter {
     this.activeVersion = null
     this.stopped = true
     this._dev = null
+    this._socketUp = false // TCP/session open, but no data from the device yet (see above)
+    this._version = null // version of the current attempt
+    this._goodVersion = null // Detect mode: the last version that delivered data
+    this._goodFailures = 0 // failed attempts in a row on _goodVersion
+    this._attempt = 0
+    this._stateTimer = null
     this._autoIndex = 0
     this._backoff = minBackoffMs
     this._reconnectTimer = null
@@ -83,6 +101,80 @@ class TuyaClient extends EventEmitter {
     return this.version === 'auto' ? AUTO_VERSIONS : [this.version]
   }
 
+  /** Version for the next attempt: the configured one; in Detect mode the last one that worked
+   * (for a few attempts: the device may just be unreachable for a while), else the next in turn. */
+  _nextVersion () {
+    if (this.version !== 'auto') return this.version
+    if (this._goodVersion && this._goodFailures < KEEP_GOOD_VERSION_ATTEMPTS) return this._goodVersion
+    return AUTO_VERSIONS[this._autoIndex % AUTO_VERSIONS.length]
+  }
+
+  /** An attempt ended without the device sending data: move on (Detect mode) and back off. */
+  _attemptFailed (reason) {
+    debug(`${this.id}: attempt ${this._attempt} (protocol ${this._version}) failed: ${reason}`)
+    if (this.version === 'auto') {
+      if (this._goodVersion && this._version === this._goodVersion && this._goodFailures < KEEP_GOOD_VERSION_ATTEMPTS) {
+        this._goodFailures++
+        if (this._goodFailures >= KEEP_GOOD_VERSION_ATTEMPTS) this._autoIndex = AUTO_VERSIONS.indexOf(this._goodVersion) + 1
+      } else {
+        this._autoIndex++
+      }
+    }
+    this.emit('retrying', reason)
+    this._scheduleReconnect()
+  }
+
+  /** The device sent data on this connection: it really works. */
+  _confirm () {
+    if (this.connected || !this._socketUp) return
+    clearTimeout(this._stateTimer)
+    this._stateTimer = null
+    this.connected = true
+    this.activeVersion = this._version
+    this._backoff = this.minBackoffMs
+    if (this.version === 'auto') {
+      this._goodVersion = this._version
+      this._goodFailures = 0
+      this._autoIndex = AUTO_VERSIONS.indexOf(this._version)
+    }
+    debug(`connected ${this.id} (protocol ${this._version})`)
+    this.emit('connected', this._version)
+    if (this._pending) this._flush()
+    const missing = this.ensureDps.filter(k => !(k in this.dps))
+    if (missing.length) this.requestDps(missing)
+  }
+
+  /** No data yet after connecting: ask again, then give up on this connection. */
+  _watchState (dev, round = 1) {
+    clearTimeout(this._stateTimer)
+    this._stateTimer = setTimeout(() => {
+      this._stateTimer = null
+      if (this._dev !== dev || this.connected) return
+      if (round === 1) {
+        debug(`${this.id}: no state ${this.stateTimeoutMs} ms after connecting, asking again`)
+        this._query(dev)
+        this._watchState(dev, 2)
+        return
+      }
+      this._dev = null
+      this._socketUp = false
+      destroyDevice(dev)
+      this._attemptFailed('the device sent no data')
+    }, this.stateTimeoutMs)
+    if (this._stateTimer.unref) this._stateTimer.unref()
+  }
+
+  /** Ask for the full state (and the DPs some devices leave out of it). */
+  _query (dev) {
+    dev.get({ schema: true }).then(payload => {
+      if (this._dev !== dev) return
+      if (payload && payload.dps) this._merge(payload.dps, true)
+    }).catch(err => {
+      if (this._dev === dev) debug(`${this.id}: query failed: ${err && err.message ? err.message : err}`)
+    })
+    if (this.ensureDps.length) requestRefresh(dev, this.ensureDps, 3000)
+  }
+
   start () {
     if (!this.stopped) return
     this.stopped = false
@@ -93,7 +185,8 @@ class TuyaClient extends EventEmitter {
     this.stopped = true
     clearTimeout(this._reconnectTimer)
     clearTimeout(this._flushTimer)
-    this._reconnectTimer = this._flushTimer = null
+    clearTimeout(this._stateTimer)
+    this._reconnectTimer = this._flushTimer = this._stateTimer = null
     this._pending = null
     this._teardown()
   }
@@ -101,6 +194,7 @@ class TuyaClient extends EventEmitter {
   _teardown () {
     const dev = this._dev
     this._dev = null
+    this._socketUp = false
     destroyDevice(dev)
     if (this.connected) {
       this.connected = false
@@ -110,9 +204,10 @@ class TuyaClient extends EventEmitter {
 
   _open () {
     if (this.stopped) return
-    const versions = this._versions()
-    const version = versions[this._autoIndex % versions.length]
-    debug(`connecting ${this.id} at ${this.ip}:${this.port} (protocol ${version})`)
+    const version = this._nextVersion()
+    this._version = version
+    this._attempt++
+    debug(`connecting ${this.id} at ${this.ip}:${this.port} (protocol ${version}, attempt ${this._attempt})`)
     let dev
     try {
       dev = new this.TuyAPI({
@@ -125,6 +220,7 @@ class TuyaClient extends EventEmitter {
       })
     } catch (err) {
       this.emit('error', err)
+      this._attemptFailed(err.message)
       return
     }
     this._dev = dev
@@ -142,12 +238,17 @@ class TuyaClient extends EventEmitter {
     dev.on('disconnected', () => {
       if (this._dev !== dev) return
       this._dev = null
+      this._socketUp = false
+      clearTimeout(this._stateTimer)
       destroyDevice(dev)
       if (this.connected) {
         this.connected = false
         this.emit('disconnected')
+        this._scheduleReconnect()
+      } else {
+        // dropped before sending anything, e.g. a protocol version the device doesn't speak
+        this._attemptFailed('closed before sending data')
       }
-      this._scheduleReconnect()
     })
 
     // A wrong protocol version makes the device drop the socket after TCP connect; tuyapi then
@@ -160,35 +261,23 @@ class TuyaClient extends EventEmitter {
       .finally(() => clearTimeout(connectTimer))
       .then(() => {
         if (this._dev !== dev) return
-        this.connected = true
-        this.activeVersion = version
-        this._backoff = this.minBackoffMs
-        debug(`connected ${this.id} (protocol ${version})`)
-        this.emit('connected', version)
-        if (this._pending) this._flush()
+        this._socketUp = true
+        debug(`socket open to ${this.id} (protocol ${version}), waiting for data`)
+        this.emit('session', version)
+        this._watchState(dev)
         // full state after every (re)connect is always passed on, even if unchanged
-        return dev.get({ schema: true }).then(payload => {
-          if (this._dev !== dev) return
-          if (payload && payload.dps) this._merge(payload.dps, true)
-          // some lights leave DPs out of the query reply (the galley light omits 51): ask for them
-          const missing = this.ensureDps.filter(k => !(k in this.dps))
-          if (missing.length) return this.requestDps(missing)
-        })
+        this._query(dev)
       })
       .catch((err) => {
-        if (this._dev !== dev) return
-        debug(`connect/get failed: ${err && err.message ? err.message : err}`)
-        if (!this.connected) {
-          // try the next protocol version in auto mode
-          this._autoIndex++
-          this._dev = null
-          destroyDevice(dev)
-          this._scheduleReconnect()
-        }
+        if (this._dev !== dev || this._socketUp) return
+        this._dev = null
+        destroyDevice(dev)
+        this._attemptFailed(err && err.message ? err.message : String(err))
       })
   }
 
   _merge (changed, always = false) {
+    this._confirm()
     const diff = {}
     for (const [k, v] of Object.entries(changed)) {
       if (JSON.stringify(this.dps[k]) !== JSON.stringify(v)) diff[k] = v
@@ -213,7 +302,7 @@ class TuyaClient extends EventEmitter {
    */
   requestDps (ids, timeoutMs = 3000) {
     const dev = this._dev
-    if (!dev || !this.connected || !ids || !ids.length) return Promise.resolve()
+    if (!dev || !this._socketUp || !ids || !ids.length) return Promise.resolve()
     debug(`requesting DPs ${ids.join(',')}`)
     return requestRefresh(dev, ids, timeoutMs)
   }

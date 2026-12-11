@@ -62,21 +62,27 @@ function decodeFrames (buffer, key) {
  * @param {object} [opts.firstQueryPartial] answer the first DP_QUERY of each connection with only these DPs
  * @param {object} [opts.pushBeforeFirstReply] before the first DP_QUERY reply, push a STATUS with these DPs
  *   using the query's sequence number (tuyapi then takes the push as the query's answer)
+ * @param {number} [opts.ignoreQueries] stay silent for the first n DP queries and refreshes (all connections),
+ *   like a light that is slow after booting
+ *
+ * Set fake.down = true to drop every new connection straight away (an unreachable device).
  */
-function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123456789abcdef', dps = {}, queryOmits = [], ignoreRefresh = false, firstQueryPartial = null, pushBeforeFirstReply = null } = {}) {
+function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123456789abcdef', dps = {}, queryOmits = [], ignoreRefresh = false, firstQueryPartial = null, pushBeforeFirstReply = null, ignoreQueries = 0 } = {}) {
   const fake = {
     id,
     dps: { ...dps },
     received: [], // CONTROL_NEW dps payloads
     refreshRequests: [], // DP_REFRESH dpId lists
     connections: 0,
+    ignoreQueries,
+    down: false,
     sockets: new Set(),
     maxClients: 1 // like many real devices
   }
   const key = Buffer.from(localKey)
 
   const server = net.createServer(socket => {
-    if (fake.sockets.size >= fake.maxClients) return socket.destroy()
+    if (fake.down || fake.sockets.size >= fake.maxClients) return socket.destroy()
     fake.sockets.add(socket)
     fake.connections++
     const conn = { sessionKey: null, clientRandom: null, deviceRandom: null, seq: 100, queries: 0 }
@@ -113,6 +119,8 @@ function createFakeTuyaDevice ({ id = 'eb0f1973b555fb4020tco2', localKey = '0123
           const xor = Buffer.from(conn.clientRandom.map((b, i) => b ^ conn.deviceRandom[i]))
           // session key = AES-GCM(localKey, iv = clientRandom[0:12]) of the xor, ciphertext only
           conn.sessionKey = gcmEncrypt(key, conn.clientRandom.subarray(0, 12), xor).ct
+        } else if ((f.cmd === CMD.DP_QUERY_NEW || f.cmd === CMD.DP_REFRESH) && fake.ignoreQueries > 0) {
+          fake.ignoreQueries--
         } else if (f.cmd === CMD.DP_QUERY_NEW) {
           const first = conn.queries++ === 0
           if (first && pushBeforeFirstReply) {

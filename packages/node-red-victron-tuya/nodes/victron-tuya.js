@@ -107,9 +107,11 @@ module.exports = function (RED) {
 
     let venusReady = false
     let deviceOnline = false
+    let waitingForState = false // connected, but the device hasn't sent its state yet
     let stateText = ''
     function updateStatus () {
-      if (!deviceOnline) return node.status({ fill: 'red', shape: 'ring', text: `Device ${config.ip} offline` })
+      if (!deviceOnline && waitingForState) return node.status({ fill: 'yellow', shape: 'ring', text: "Connected, waiting for the device's state" })
+      if (!deviceOnline) return node.status({ fill: 'red', shape: 'ring', text: `Device ${config.ip} offline, retrying` })
       if (!venusReady) return node.status({ fill: 'yellow', shape: 'ring', text: 'Waiting for Venus D-Bus' })
       node.status({ fill: 'green', shape: 'dot', text: `${stateText || 'Connected'} (#${device.iface.DeviceInstance})` })
     }
@@ -119,8 +121,11 @@ module.exports = function (RED) {
     device.on('error', err => { node.debug(`Venus D-Bus: ${err.message}`); venusReady = device.registered; updateStatus() })
     device.on('warning', msg => node.warn(msg))
     client.on('error', err => node.debug(`Tuya ${config.ip}: ${err.message}`))
+    client.on('session', () => { waitingForState = true; updateStatus() })
+    client.on('retrying', reason => { waitingForState = false; node.debug(`Tuya ${config.ip}: ${reason}, retrying`); updateStatus() })
     bridge.on('online', (online, version) => {
       deviceOnline = online
+      waitingForState = false
       if (online) node.debug(`connected to ${config.ip} using protocol ${version}`)
       updateStatus()
     })

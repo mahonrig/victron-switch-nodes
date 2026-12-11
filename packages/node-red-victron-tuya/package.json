@@ -1,6 +1,6 @@
 {
   "name": "@offgridgalaxy/node-red-victron-tuya",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Tuya Wi-Fi lights, smart plugs (incl. energy monitoring), power strips, dimmers and thermostats as Victron Venus OS (GX) switches with two-way sync, controlled locally (no cloud)",
   "author": "offgridgalaxy",
   "license": "MIT",
